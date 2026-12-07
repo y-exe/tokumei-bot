@@ -16,7 +16,7 @@ function fixture(){
   const actor={id:'actor',permissions,roles:{cache:[],highest:{comparePositionTo:()=>1}}};
   const target={id:detail.userId,bannable:true,moderatable:true,roles:{highest:{}},ban:async(options:unknown)=>{calls.push(['ban',options]);},timeout:async(duration:number,reason:string)=>{calls.push(['timeout',duration,reason]);}};
   const guild={id:'g',ownerId:'owner',members:{fetch:async(id:string)=>id==='actor'?actor:target,fetchMe:async()=>({permissions})}} as unknown as Guild;
-  const store={settings:async()=>({config}),reportDetail:async()=>detail,claimReportAction:async()=>{calls.push('claim');return 'token';},finishReportAction:async(...args:unknown[])=>{calls.push(['finish',...args]);},releaseReportAction:async()=>{calls.push('release');}} as unknown as Store;
+  const store={settings:async()=>({config}),reportDetail:async()=>detail,post:async()=>({message_id:detail.message_id}),claimReportAction:async()=>{calls.push('claim');return 'token';},finishReportAction:async(...args:unknown[])=>{calls.push(['finish',...args]);},releaseReportAction:async()=>{calls.push('release');}} as unknown as Store;
   const posting={remove:async()=>{calls.push('remove');}} as unknown as Posting;
   return {service:new Moderation(store,posting),store,posting,guild,actor,target,config,calls};
 }
@@ -42,6 +42,11 @@ test('Bot管理者は本人のDiscord管理権限とロール順位によらず�
 test('BANは過去メッセージの一括削除をせず、完了後に対象投稿だけを削除する',async()=>{
   const f=fixture();await f.service.execute(f.guild,'c',detail.message_id,'actor','ban','理由');
   assert.deepEqual(f.calls[1],['ban',{reason:'理由',deleteMessageSeconds:0}]);assert.equal(f.calls.at(-1),'remove');
+});
+test('元メッセージが既に削除済みなら再削除せず警告も出さない',async()=>{
+  const f=fixture();f.store.post=async()=>null;
+  const result=await f.service.execute(f.guild,'c',detail.message_id,'actor','ban','理由');
+  assert.ok(!f.calls.includes('remove'));assert.equal(result.warning,'');
 });
 test('タイムアウトは旧版同様28日間から1分引いた期間で実行する',async()=>{
   const f=fixture();await f.service.execute(f.guild,'c',detail.message_id,'actor','timeout','理由');

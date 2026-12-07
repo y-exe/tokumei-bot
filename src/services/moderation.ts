@@ -23,13 +23,14 @@ export class Moderation{
       if(!isBotAdmin(actorId)&&!actor.permissions.has(permission))throw new UserError('この処罰に必要なDiscordの権限がありません。');
       const me=await guild.members.fetchMe();if(!me.permissions.has(permission))throw new UserError('Botにこの処罰に必要なDiscordの権限がありません。');
       target=await guild.members.fetch(report.userId).catch(()=>null);
-      if(!target)throw new UserError('処罰対象がサーバー内に見つかりません。');
-      if(target.id===actor.id||target.id===guild.ownerId||(!isBotAdmin(actorId)&&actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(target.roles.highest)<=0)||!(action==='ban'?target.bannable:target.moderatable))throw new UserError('ロールの順位などにより、この投稿者への処罰は実行できません。');
+      if(!target&&action==='timeout')throw new UserError('処罰対象がサーバー内に見つかりません。退出した利用者にはTOを適用できません。');
+      if(target&&(target.id===actor.id||target.id===guild.ownerId||(!isBotAdmin(actorId)&&actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(target.roles.highest)<=0)||!(action==='ban'?target.bannable:target.moderatable)))throw new UserError('ロールの順位などにより、この投稿者への処罰は実行できません。');
     }
     const token=await this.store.claimReportAction(guild.id,channelId,messageId);
     let external=false,warning='';
     try{
-      if(action==='ban'){await target!.ban({reason:reason||undefined,deleteMessageSeconds:0});external=true;}
+      // サーバーにいない投稿者でもID指定でのBANは可能(targetがnullなら退出者としてBANする)
+      if(action==='ban'){await (target?target.ban({reason:reason||undefined,deleteMessageSeconds:0}):guild.members.ban(report.userId,{reason:reason||undefined}));external=true;}
       if(action==='timeout'){await target!.timeout(28*86_400_000-60_000,reason||undefined);external=true;}
       await this.store.finishReportAction(guild.id,messageId,token,actorId,action,reason,action==='restrict'?report.userId:undefined);
     }catch(error){
@@ -37,7 +38,8 @@ export class Moderation{
       throw new UserError(external?'処罰は実行されましたが履歴の更新に失敗しました。再実行せずBot管理者へ確認してください。':'処罰の結果を確認できませんでした。二重実行を避けるため、Bot管理者へ確認してください。');
     }
     if(action==='ban'||action==='timeout'){
-      try{await this.posting.remove(guild.id,channelId,messageId);}catch{warning='処罰は実行済みですが、元メッセージを削除できませんでした。';}
+      // 元メッセージが既に本人削除・期限切れなら削除不要(store.postは生存中の投稿のみ返す)。残っていれば削除し、失敗したら警告
+      try{if(await this.store.post(guild.id,channelId,messageId))await this.posting.remove(guild.id,channelId,messageId);}catch{warning='処罰は実行済みですが、元メッセージを削除できませんでした。';}
     }
     return {report,warning};
   }
