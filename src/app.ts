@@ -139,6 +139,14 @@ export class App {
     }
   }
   async command(interaction: import('discord.js').ChatInputCommandInteraction): Promise<void> {
+    // 投稿系コマンドは設定照会より先にackする(3秒窓を超えるとUnknown interactionで失敗する)
+    switch (interaction.commandName) {
+      case 'post':
+      case 'image':
+      case 'url':
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        break;
+    }
     const settings = await this.store.settings(interaction.guildId!, interaction.channelId!);
     switch (interaction.commandName) {
       case 'error': {
@@ -188,12 +196,10 @@ export class App {
         await this.respond(interaction, [view]); return;
       }
       case 'post': {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await this.send(interaction, interaction.options.getString('text', true), []); return;
       }
       case 'image': {
         if (!settings.enabled || !settings.config.content.images) throw new UserError('このチャンネルでは画像投稿を利用できません。');
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const attachment = interaction.options.getAttachment('file') ?? interaction.options.getAttachment('attachment');
         if (!attachment) throw new UserError('投稿するファイルを添付してください。');
         await this.posting.preflight({ guildId: interaction.guildId!, channelId: interaction.channelId!, userId: interaction.user.id, operationId: interaction.id,
@@ -213,7 +219,6 @@ export class App {
         return;
       }
       case 'url': {
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await this.prepareUrl(interaction, interaction.options.getString('link', true), interaction.options.getString('text') ?? ''); return;
       }
     }
@@ -627,10 +632,11 @@ export class App {
       return;
     }
     if (prefix === 'submit' || prefix === 'reply' || prefix === 'replyimage' || prefix === 'replyurl') {
+      // 設定照会より先にackする(3秒窓対策)
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const settings = await this.store.settings(interaction.guildId!, interaction.channelId!, true);
       const kind = prefix === 'reply' ? 'text' : prefix === 'replyimage' ? 'image' : prefix === 'replyurl' ? 'url' : id;
       const content = interaction.fields.fields.has('text') ? field('text') : '';
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       if (kind === 'url') { await this.prepareUrl(interaction, field('url'), content, prefix === 'replyurl' ? id : undefined); return; }
       if (kind === 'image' && !settings.config.content.images) throw new UserError('このチャンネルではファイルの直接添付を利用できません。');
       await this.posting.preflight({ guildId: interaction.guildId!, channelId: interaction.channelId!, userId: interaction.user.id, operationId: interaction.id, text: content }, settings.config);
@@ -640,8 +646,9 @@ export class App {
     if (prefix === 'selfedit' && id) { await interaction.deferReply({ flags: MessageFlags.Ephemeral }); await this.editPost(interaction, id, field('text')); return; }
     if (prefix === 'report' && id) { await interaction.deferReply({ flags: MessageFlags.Ephemeral }); await this.report(interaction, id, field('reason')); return; }
     if(prefix==='punishconfirm'&&id&&action){
-      const channelId=interaction.customId.split(':')[3]!;await this.requireManager(interaction,channelId);
+      const channelId=interaction.customId.split(':')[3]!;
       await interaction.deferReply({flags:MessageFlags.Ephemeral});
+      await this.requireManager(interaction,channelId);
       const guild=await this.client.guilds.fetch(interaction.guildId!);
       const reason=field('reason').trim();
       const result=await this.moderation.execute(guild,channelId,id,interaction.user.id,action as Punishment,reason);
