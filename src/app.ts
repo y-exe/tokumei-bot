@@ -181,21 +181,33 @@ export class App {
   }
 
   async pollAction(interaction: import('discord.js').ButtonInteraction, id: string): Promise<void> {
+    // 集計の再編集を含むため3秒窓を超えやすい。先にackしてから処理する
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const poll = await this.store.poll(id);
     if (!poll || poll.guild_id !== interaction.guildId) throw new UserError('この投票は存在しないか、保存期限を過ぎています。');
     const userKey = this.store.identityKey(`${poll.guild_id}:poll`, interaction.user.id);
     const kind = interaction.customId.split(':')[0];
     if (kind === 'pollend') {
       if (poll.creator_key !== userKey) throw new UserError('投票を開始した人だけが終了できます。');
-      if (poll.ended_at || !await this.store.endPoll(id)) { await this.respond(interaction, [card('終了済み', 'この投票はすでに終了しています。', colors.info)]); return; }
-      await this.pollRefresh(id);
+      if (poll.ended_at || !await this.store.endPoll(id)) {
+        // 終了済みでも表示が進行中のまま残っている場合はここで直す
+        await this.pollRefresh(id);
+        await this.respond(interaction, [card('終了済み', 'この投票はすでに終了しています。', colors.info)]);
+        return;
+      }
+      await this.pollRefresh(id); // 開票は即時・確実に流す
+      this.schedulePollRefresh(id); // 保険: 直前の編集がレート待ちで滞留しても最終状態を再送する
       await this.respond(interaction, [card('投票を終了しました', '結果は投票メッセージに表示されています。', colors.success)]);
       return;
     }
-    if (poll.ended_at) throw new UserError('この投票は終了しています。');
+    if (poll.ended_at) {
+      // 終了済みなら表示を結果に切り替えてから案内する (自動終了直後の取り残し対策)
+      this.schedulePollRefresh(id);
+      throw new UserError('この投票は終了しています。');
+    }
     if (kind === 'pollcancel') {
       const removed = await this.store.cancelPollVote(id, userKey);
-      if (removed) await this.pollRefresh(id); // 合計投票数は常時表示のため再描画
+      if (removed) this.schedulePollRefresh(id); // 再描画は殺到時にも1回にまとめる
       // 取り消す票がなければ「投票していませんでした」の通常案内 (終了済みは上で弾いている)
       await this.respond(interaction, [card(removed ? '投票を取り消しました' : '投票していませんでした', '選択肢の「投票する」で投票できます。', colors.success)]);
       return;
@@ -203,16 +215,35 @@ export class App {
     const index = Number(interaction.customId.split(':')[2]);
     if (!Number.isInteger(index) || index < 0 || index >= poll.options.length) throw new UserError('選択肢を確認してください。');
     if (!await this.store.castPollVote(id, userKey, index)) throw new UserError('この投票は終了しています。');
-    await this.pollRefresh(id); // 合計投票数は常時表示のため再描画
+    this.schedulePollRefresh(id);
     await this.respond(interaction, [pollVotedView(pollData(poll), [index])]);
   }
+  // 投票メッセージの編集を間引く: 先頭は即時、以降はinterval間隔で1回にまとめる (Discordの編集レート約5回/5秒に対し最大約1回/1.5秒)
+  private pollRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private pollRefreshLast = new Map<string, number>();
+  private pollRefreshDelay = 2500;
+  private pollRefreshInterval = 1500;
+  private schedulePollRefresh(id: string, delay = this.pollRefreshDelay): void {
+    if (this.pollRefreshTimers.has(id)) return; // すでに予約済みなら最後の1回にまとめる
+    const last = this.pollRefreshLast.get(id) ?? 0;
+    const wait = Math.max(delay, last + this.pollRefreshInterval - Date.now());
+    const timer = setTimeout(() => {
+      this.pollRefreshTimers.delete(id);
+      void this.pollRefresh(id);
+    }, wait);
+    timer.unref();
+    this.pollRefreshTimers.set(id, timer);
+  }
+
   async pollRefresh(id: string): Promise<void> {
     const poll = await this.store.poll(id);
     if (!poll) return;
+    this.pollRefreshLast.set(id, Date.now()); // 直接編集も間引きの対象にする
     const tally = await this.store.pollTally(id, poll.options.length);
     const channel = await this.pollChannel(poll.guild_id, poll.channel_id).catch(() => null);
-    if (!channel) return;
-    await channel.messages.edit(poll.message_id, payload([pollView(pollData(poll), tally, id)], false)).catch(() => undefined);
+    if (!channel) { console.error('投票メッセージの再描画先を取得できませんでした', { poll: id }); return; }
+    await channel.messages.edit(poll.message_id, payload([pollView(pollData(poll), tally, id)], false))
+      .catch(error => console.error('投票メッセージの更新に失敗しました', { poll: id, error: error instanceof Error ? error.message : error }));
   }
   async endExpiredPolls(): Promise<void> {
     for (const poll of await this.store.expiredPolls()) {

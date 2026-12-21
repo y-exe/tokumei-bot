@@ -19,7 +19,7 @@ function app() {
     new SecretBox(randomBytes(32).toString('base64')), new MediaService());
 }
 function interaction(overrides: Record<string, unknown> = {}) {
-  return { guildId: 'g', channelId: 'c', user: { id: 'alice' }, member: { roles: [] }, memberPermissions: new PermissionsBitField(0n), isCommand:()=>false, ...overrides } as unknown as RepliableInteraction;
+  return { guildId: 'g', channelId: 'c', user: { id: 'alice' }, member: { roles: [] }, memberPermissions: new PermissionsBitField(0n), isCommand:()=>false, deferReply: async () => {}, editReply: async () => {}, ...overrides } as unknown as RepliableInteraction;
 }
 
 test('プレビューは全体のメモリ上限を超えるデータを保持しない', () => {
@@ -659,6 +659,9 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   store.cancelPollVote = async () => true;
   store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
   store.endPoll = async () => true;
+  (bot as unknown as { pollRefreshDelay: number; pollRefreshInterval: number }).pollRefreshDelay = 0; // 集計の再描画を即時化
+  (bot as unknown as { pollRefreshInterval: number }).pollRefreshInterval = 0;
+  const flush = () => new Promise(resolve => setTimeout(resolve, 10));
   bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async () => { sent++; return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
   bot.respond = async (_interaction: never, components: never) => { replies.push(components); };
   await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } }) as never);
@@ -668,11 +671,13 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   assert.equal(record.creatorKey, 'key-alice');
   assert.deepEqual(record.options, ['社会人', '学生']);
   await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollvote:poll-1:1', isButton: () => true }) as never, 'poll-1');
-  assert.equal(edited, 1); // 集計の再描画
+  await flush();
+  assert.equal(edited, 1); // 集計の再描画 (殺到時はまとめて1回)
   await assert.rejects(bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollend:poll-1', isButton: () => true }) as never, 'poll-1'), /開始した人だけ/);
   await bot.pollAction(interaction({ user: { id: 'alice' }, customId: 'pollend:poll-1', isButton: () => true }) as never, 'poll-1');
   assert.equal(edited, 2);
   await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollcancel:poll-1', isButton: () => true }) as never, 'poll-1');
+  await flush();
   assert.equal(edited, 3);
   store.cancelPollVote = async () => false; // 未投票での取消
   await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollcancel:poll-1', isButton: () => true }) as never, 'poll-1');
@@ -712,4 +717,26 @@ test('!vote はテキスト構文を解釈して匿名投票を作成し、コ�
   assert.equal(replies.length, 2);
 });
 
-
+test('投票ボタンが殺到しても投票メッセージの再描画は1回にまとまる', async () => {
+  const bot = app();
+  let edited = 0;
+  const store = bot.store as unknown as Record<string, unknown>;
+  store.identityKey = (_scope: string, id: string) => `key-${id}`;
+  store.poll = async (id: string) => id === 'poll-1' ? { id, guild_id: 'g', channel_id: 'c', message_id: 'm-poll', question: 'お題', options: ['A', 'B'], creator_key: 'key-alice', show_results: true, ends_at: null, ended_at: null, created_at: new Date() } : null;
+  store.castPollVote = async () => true;
+  store.pollTally = async () => ({ counts: [3, 0], voters: 3 });
+  (bot as unknown as { pollRefreshDelay: number }).pollRefreshDelay = 30;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, messages: { edit: async () => { edited++; } } }) } as never;
+  const vote = (id: string) => bot.pollAction(interaction({ user: { id }, customId: 'pollvote:poll-1:0', isButton: () => true, reply: async () => {} }) as never, 'poll-1');
+  // 5人が同時に押す → 編集はデバウンスで1回だけ
+  await Promise.all(['a', 'b', 'c', 'd', 'e'].map(vote));
+  assert.equal(edited, 0); // まだ待機中
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(edited, 1);
+  // 間隔内の2波目も1回にまとめ、レート制限 (約5回/5秒) に当たらないよう間引かれる
+  await Promise.all(['f', 'g', 'h'].map(vote));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(edited, 1); // まだ前回の編集から1.5秒経っていないので送らない
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  assert.equal(edited, 2);
+});
