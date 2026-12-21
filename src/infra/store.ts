@@ -101,7 +101,20 @@ CREATE TABLE IF NOT EXISTS v2_channel_restrictions (
 CREATE TABLE IF NOT EXISTS v2_actions (
   id bigserial PRIMARY KEY, guild_id text NOT NULL, actor_id text NOT NULL,
   action text NOT NULL, message_id text, created_at timestamptz NOT NULL DEFAULT now()
-);`;
+);
+CREATE TABLE IF NOT EXISTS v2_polls (
+  id text PRIMARY KEY, guild_id text NOT NULL, channel_id text NOT NULL, message_id text UNIQUE NOT NULL,
+  question text NOT NULL, options jsonb NOT NULL, creator_key text NOT NULL,
+  ends_at timestamptz, ended_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS v2_polls_guild ON v2_polls(guild_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS v2_polls_ending ON v2_polls(ends_at) WHERE ended_at IS NULL AND ends_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS v2_poll_votes (
+  poll_id text NOT NULL REFERENCES v2_polls(id) ON DELETE CASCADE, user_key text NOT NULL,
+  option_index integer NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (poll_id, user_key)
+);
+ALTER TABLE v2_polls ADD COLUMN IF NOT EXISTS show_results boolean NOT NULL DEFAULT true;`;
 
 const reportRetrySchema = `
 CREATE TABLE IF NOT EXISTS v2_legacy_lookup_blocks(channel_id text PRIMARY KEY);
@@ -126,6 +139,12 @@ function readGraceDays(): number {
   const value = Number(process.env.GUILD_DELETE_GRACE_DAYS || 30);
   if (!Number.isInteger(value) || value < 1 || value > 365) throw new Error('GUILD_DELETE_GRACE_DAYSは1〜365の整数で指定してください。');
   return value;
+}
+
+export interface PollRow {
+  id: string; guild_id: string; channel_id: string; message_id: string;
+  question: string; options: string[]; creator_key: string; show_results: boolean;
+  ends_at: Date | null; ended_at: Date | null; created_at: Date;
 }
 
 export class Store {
@@ -589,6 +608,47 @@ export class Store {
       if(rows.length<25)return;cursor=rows.at(-1)!.cursor;
     }
   }
+  private pollRow(row: Record<string, unknown> | undefined): PollRow | null {
+    if (!row) return null;
+    return {
+      id: row.id as string, guild_id: row.guild_id as string, channel_id: row.channel_id as string, message_id: row.message_id as string,
+      question: row.question as string, options: Array.isArray(row.options) ? row.options as string[] : [], creator_key: row.creator_key as string, show_results: row.show_results !== false,
+      ends_at: row.ends_at ? new Date(row.ends_at as string) : null, ended_at: row.ended_at ? new Date(row.ended_at as string) : null, created_at: new Date(row.created_at as string),
+    };
+  }
+  async createPoll(input: { id: string; guildId: string; channelId: string; messageId: string; creatorKey: string; question: string; options: string[]; showResults: boolean; endsAt: Date | null }): Promise<void> {
+    await this.pool.query('INSERT INTO v2_polls(id,guild_id,channel_id,message_id,question,options,creator_key,show_results,ends_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+      [input.id, input.guildId, input.channelId, input.messageId, input.question, JSON.stringify(input.options), input.creatorKey, input.showResults, input.endsAt]);
+  }
+  async poll(id: string): Promise<PollRow | null> {
+    return this.pollRow((await this.pool.query('SELECT * FROM v2_polls WHERE id=$1', [id])).rows[0]);
+  }
+  // 終了済みの投票・範囲外の選択肢は受け付けない (チェックと書き込みの間の終了にも対応)
+  async castPollVote(id: string, userKey: string, optionIndex: number): Promise<boolean> {
+    return ((await this.pool.query(`INSERT INTO v2_poll_votes(poll_id,user_key,option_index)
+      SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL AND $3>=0 AND $3<jsonb_array_length(options))
+      ON CONFLICT(poll_id,user_key) DO UPDATE SET option_index=EXCLUDED.option_index,updated_at=now()`,
+      [id, userKey, optionIndex])).rowCount ?? 0) > 0;
+  }
+  async cancelPollVote(id: string, userKey: string): Promise<boolean> {
+    return ((await this.pool.query(`DELETE FROM v2_poll_votes v WHERE v.poll_id=$1 AND v.user_key=$2
+      AND EXISTS(SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL)`, [id, userKey])).rowCount ?? 0) > 0;
+  }
+  async pollTally(id: string, optionCount: number): Promise<{ counts: number[]; voters: number }> {
+    const rows = (await this.pool.query('SELECT option_index, count(*)::int AS votes FROM v2_poll_votes WHERE poll_id=$1 GROUP BY option_index', [id])).rows as { option_index: number; votes: number }[];
+    const counts = Array.from({ length: optionCount }, () => 0);
+    for (const row of rows) if (Number.isInteger(row.option_index) && row.option_index >= 0 && row.option_index < optionCount) counts[row.option_index] = row.votes;
+    const voters = rows.reduce((sum, row) => sum + row.votes, 0);
+    return { counts, voters };
+  }
+  async endPoll(id: string): Promise<boolean> {
+    return ((await this.pool.query('UPDATE v2_polls SET ended_at=now() WHERE id=$1 AND ended_at IS NULL', [id])).rowCount ?? 0) > 0;
+  }
+  async expiredPolls(): Promise<PollRow[]> {
+    const rows = (await this.pool.query('SELECT * FROM v2_polls WHERE ended_at IS NULL AND ends_at IS NOT NULL AND ends_at<=now()')).rows;
+    return rows.map((row: Record<string, unknown>) => this.pollRow(row)!).filter((row): row is PollRow => row !== null);
+  }
+
   async cleanup(): Promise<void> {
     await this.transaction(async client => {
       await this.blockUnloggedLegacy(client);
@@ -604,6 +664,7 @@ export class Store {
       await client.query('DELETE FROM v2_restrictions WHERE expires_at<=now()');
       await client.query("DELETE FROM v2_revisions WHERE created_at<=now()-interval '60 days'");
       await client.query("DELETE FROM v2_actions WHERE created_at<now()-interval '90 days'");
+      await client.query("DELETE FROM v2_polls WHERE created_at<now()-interval '60 days' OR (ended_at IS NOT NULL AND ended_at<=now()-interval '7 days')");
     });
   }
 }

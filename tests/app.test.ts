@@ -646,3 +646,33 @@ test('保存0の投稿履歴画面はログを照会せず、利用できない�
   let message='';bot.respond=async(_interaction,components)=>{message=JSON.stringify(components.map(component=>component.toJSON()));};
   await bot.mine(interaction() as never);assert.ok(message.includes('投稿履歴を保存していません'));assert.ok(message.includes('本人編集・削除・送信結果照合'));
 });
+
+test('/vote は匿名投票を作成し、投票は本人確認と集計更新、終了は開始者のみ可能', async () => {
+  const bot = app();
+  const created: unknown[] = [];
+  let sent = 0, edited = 0; const replies: unknown[][] = [];
+  const store = bot.store as unknown as Record<string, unknown>;
+  store.identityKey = (_scope: string, id: string) => `key-${id}`;
+  store.createPoll = async (input: unknown) => { created.push(input); };
+  store.poll = async (id: string) => id === 'poll-1' ? { id, guild_id: 'g', channel_id: 'c', message_id: 'm-poll', question: 'あなたは...？', options: ['社会人', '学生'], creator_key: 'key-alice', show_results: true, ends_at: null, ended_at: null, created_at: new Date() } : null;
+  store.castPollVote = async () => true;
+  store.cancelPollVote = async () => true;
+  store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
+  store.endPoll = async () => true;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, send: async () => { sent++; return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
+  bot.respond = async (_interaction: never, components: never) => { replies.push(components); };
+  await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } }) as never);
+  assert.equal(sent, 1);
+  assert.equal(created.length, 1);
+  const record = created[0] as Record<string, unknown>;
+  assert.equal(record.creatorKey, 'key-alice');
+  assert.deepEqual(record.options, ['社会人', '学生']);
+  await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollvote:poll-1:1', isButton: () => true }) as never, 'poll-1');
+  assert.equal(edited, 1); // 集計の再描画
+  await assert.rejects(bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollend:poll-1', isButton: () => true }) as never, 'poll-1'), /開始した人だけ/);
+  await bot.pollAction(interaction({ user: { id: 'alice' }, customId: 'pollend:poll-1', isButton: () => true }) as never, 'poll-1');
+  assert.equal(edited, 2);
+  await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollcancel:poll-1', isButton: () => true }) as never, 'poll-1');
+  assert.equal(edited, 3);
+});
+

@@ -342,3 +342,36 @@ test('離脱サーバーのデータは保留期間後に消え、再参加で�
   assert.equal((await store.settings(g, c, true)).config.content.text, true);
 });
 
+test('投票は票の変更・取消・終了・期限切れ検出・保持期限を正しく処理する', async () => {
+  const g='100000000000000091', c='200000000000000091';
+  await store.createPoll({ id:'poll-a', guildId:g, channelId:c, messageId:'m-poll-a', creatorKey:'creator', question:'あなたは...？', options:['社会人','学生','不登校又はニート'], showResults:true, endsAt:null });
+  const poll = await store.poll('poll-a');
+  assert.ok(poll);
+  assert.equal(poll!.question,'あなたは...？');
+  assert.equal(poll!.options.length,3);
+  assert.equal(poll!.ended_at,null);
+  assert.equal(await store.poll('poll-none'),null);
+  await store.castPollVote('poll-a','alice',0);
+  await store.castPollVote('poll-a','bob',1);
+  await store.castPollVote('poll-a','alice',2); // 変更は上書き
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,1],voters:2});
+  assert.equal(await store.cancelPollVote('poll-a','alice'),true);
+  assert.equal(await store.cancelPollVote('poll-a','alice'),false);
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,0],voters:1});
+  assert.equal(await store.endPoll('poll-a'),true);
+  assert.equal(await store.endPoll('poll-a'),false);
+  assert.notEqual((await store.poll('poll-a'))!.ended_at,null);
+  assert.equal(await store.castPollVote('poll-a','bob',0),false); // 終了済みは受け付けない
+  await store.createPoll({ id:'poll-b', guildId:g, channelId:c, messageId:'m-poll-b', creatorKey:'creator', question:'次は？', options:['A','B'], showResults:false, endsAt:new Date(Date.now()-1000) });
+  assert.equal(await store.castPollVote('poll-b','bob',99),false); // 範囲外も受け付けない
+  assert.equal(await store.castPollVote('poll-b','bob',1),true); // 進行中の範囲内は受け付ける
+  const expired = await store.expiredPolls();
+  assert.equal(expired.some(item=>item.id==='poll-b'),true);
+  assert.equal(expired.some(item=>item.id==='poll-a'),false);
+  await store.pool.query("UPDATE v2_polls SET ended_at=now()-interval '8 days' WHERE id='poll-a'");
+  await store.cleanup();
+  assert.equal(await store.poll('poll-a'),null); // 終了から7日で削除
+  assert.notEqual(await store.poll('poll-b'),null); // 未終了は作成から60日まで保持
+});
+
+

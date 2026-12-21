@@ -12,6 +12,15 @@ export const commands = [
     .addStringOption(option => option.setName('text').setDescription('説明文（任意）').setMaxLength(1800)),
   guildCommand('url', '公開URLから画像を取得して匿名投稿する').addStringOption(option => option.setName('link').setDescription('投稿または画像のURL').setRequired(true).setMaxLength(1000))
     .addStringOption(option => option.setName('text').setDescription('説明文（任意）').setMaxLength(1800)),
+  guildCommand('vote', '匿名で投票を作成する')
+    .addStringOption(option => option.setName('question').setDescription('投票名 (質問)').setRequired(true).setMaxLength(100))
+    .addStringOption(option => option.setName('option1').setDescription('お題1').setRequired(true).setMaxLength(40))
+    .addStringOption(option => option.setName('option2').setDescription('お題2').setRequired(true).setMaxLength(40))
+    .addBooleanOption(option => option.setName('results').setDescription('投票中に結果 (票数) を表示する').setRequired(true))
+    .addStringOption(option => option.setName('option3').setDescription('お題3 (任意)').setMaxLength(40))
+    .addStringOption(option => option.setName('option4').setDescription('お題4 (任意)').setMaxLength(40))
+    .addStringOption(option => option.setName('option5').setDescription('お題5 (任意)').setMaxLength(40))
+    .addStringOption(option => option.setName('duration').setDescription('自動終了時間 (例: 30=30分 / 12h=12時間 / 3d=3日。省略で無期限)').setMaxLength(8)),
   guildCommand('mine', 'このチャンネルの自分の投稿を確認・編集・削除する'),
   guildCommand('reports', 'このチャンネルの未対応の通報を確認する'),
   guildCommand('help', 'このチャンネルのルールと使い方を見る'),

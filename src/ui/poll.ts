@@ -1,0 +1,111 @@
+import { ButtonBuilder, ButtonStyle, ContainerBuilder, SectionBuilder, SeparatorBuilder, SeparatorSpacingSize } from 'discord.js';
+import { button, card, colors, row, text } from './components.js';
+import { uiEmoji } from './emojis.js';
+import { UserError } from '../domain/errors.js';
+import type { PollRow } from '../infra/store.js';
+
+// 本家のpoll相当の選択肢記号
+const pollOptionLetters = ['🇦', '🇧', '🇨', '🇩', '🇪'];
+export const pollMaxOptions = pollOptionLetters.length;
+
+// 本家の塗りつぶしバーの近似 (code blockで等幅表示)
+function bar(ratio: number, width = 10): string {
+  const filled = Math.max(0, Math.min(width, Math.round(ratio * width)));
+  return `${'█'.repeat(filled)}${'░'.repeat(width - filled)}`;
+}
+
+export interface PollData {
+  question: string;
+  options: string[];
+  // 投票中に票数を表示するか (終了後は常に表示)
+  showResults: boolean;
+  endsAt: number | null;
+  ended: boolean;
+}
+export interface PollTally {
+  // 選択肢ごとの票数
+  counts: number[];
+  // 投票した人数
+  voters: number;
+}
+
+// DB行から表示用データへ
+export function pollData(row: PollRow): PollData {
+  return { question: row.question, options: row.options, showResults: row.show_results, endsAt: row.ends_at ? row.ends_at.getTime() : null, ended: row.ended_at !== null };
+}
+
+// 自動終了時間の解釈: 30 (=分) / 90m / 12h / 3d
+export function parsePollDuration(value: string): Date {
+  const match = value.match(/^(\d+)([smhd]?)$/);
+  if (!match) throw new UserError('自動終了時間は「30」(分)、「12h」(時間)、「3d」(日)の形式で指定してください。');
+  const amount = Number(match[1]);
+  const unit = match[2] || 'm';
+  const seconds = unit === 's' ? amount : unit === 'h' ? amount * 3600 : unit === 'd' ? amount * 86400 : amount * 60;
+  if (seconds < 60) throw new UserError('自動終了時間は1分以上にしてください。');
+  if (seconds > 30 * 86400) throw new UserError('自動終了時間は30日以内にしてください。');
+  return new Date(Date.now() + seconds * 1000);
+}
+
+// 選択肢のテキスト (終了済みはこれだけ、進行中はSectionの右に投票ボタン)
+function pollOptionText(poll: PollData, tally: PollTally, total: number, index: number): string {
+  const letter = pollOptionLetters[index] ?? '❓';
+  const label = poll.options[index] ?? '';
+  if (!poll.ended && !poll.showResults) return `${letter} **${label}**\n-# 🔒 票数は終了後に表示されます`;
+  const count = tally.counts[index] ?? 0;
+  const ratio = total > 0 ? count / total : 0;
+  return `${letter} **${label}**\n-# \`${bar(ratio)}\` **${Math.round(ratio * 100)}%** ・ ${count}票`;
+}
+
+// 選択肢の行: テキストの右に投票ボタン (Section + Button accessory)
+function pollOptionSection(pollId: string, poll: PollData, tally: PollTally, total: number, index: number): SectionBuilder {
+  return new SectionBuilder()
+    .addTextDisplayComponents(text(pollOptionText(poll, tally, total, index)))
+    .setButtonAccessory(new ButtonBuilder()
+      .setCustomId(`pollvote:${pollId}:${index}`)
+      .setLabel('投票する')
+      .setStyle(ButtonStyle.Primary));
+}
+
+// フッターの状態テキスト
+function pollFooterText(poll: PollData, tally: PollTally, total: number): string {
+  const ends = poll.endsAt ? Math.floor(poll.endsAt / 1000) : null;
+  const status = poll.ended
+    ? `-# ${uiEmoji.check} **終了した投票**${ends ? ` ・ 終了: <t:${ends}:f>` : ''}`
+    : `-# ${uiEmoji.time} 終了: ${poll.endsAt ? `<t:${ends}:R> (<t:${ends}:f>)` : 'なし'}`;
+  // 合計投票数はどちらのモードでもリアルタイム表示。個別の票数はshowResultsがfalseなら伏せる
+  const voters = `-# ${uiEmoji.reporter} ${tally.voters}人が投票${poll.ended || poll.showResults ? ` (総${total}票)` : ''} ・ 🔒 匿名投票: 誰がどれに投票したかは表示されません`;
+  return `${status}\n${voters}`;
+}
+
+// フッターの行: 状態テキストの右に投票の取り消し
+function pollFooterSection(pollId: string, poll: PollData, tally: PollTally, total: number): SectionBuilder {
+  return new SectionBuilder()
+    .addTextDisplayComponents(text(pollFooterText(poll, tally, total)))
+    .setButtonAccessory(button(`pollcancel:${pollId}`, '投票を取り消す', ButtonStyle.Secondary));
+}
+
+// 本家寄せの投票カード。endedなら結果表示のみ
+export function pollView(poll: PollData, tally: PollTally, pollId = ''): ContainerBuilder {
+  const container = new ContainerBuilder();
+  container.addTextDisplayComponents(text(`## ${uiEmoji.count} 匿名投票`));
+  container.addTextDisplayComponents(text(`**${poll.question}**`));
+  container.addSeparatorComponents(new SeparatorBuilder());
+  const total = tally.voters;
+  const divider = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small);
+  for (const [index] of poll.options.entries()) {
+    if (poll.ended) container.addTextDisplayComponents(text(pollOptionText(poll, tally, total, index)));
+    else container.addSectionComponents(pollOptionSection(pollId, poll, tally, total, index));
+    container.addSeparatorComponents(divider());
+  }
+  container.addSeparatorComponents(new SeparatorBuilder());
+  if (poll.ended) container.addTextDisplayComponents(text(pollFooterText(poll, tally, total)));
+  else container.addSectionComponents(pollFooterSection(pollId, poll, tally, total));
+  if (!poll.ended) container.addActionRowComponents(row(button(`pollend:${pollId}`, '投票を終了(投票開始者専用)', ButtonStyle.Danger)));
+  return container;
+}
+
+// 投票時の本人向け確認 (ephemeral)
+export function pollVotedView(poll: PollData, choices: number[]): ContainerBuilder {
+  const picked = choices.map(index => `${pollOptionLetters[index] ?? '?'} ${poll.options[index]}`).join('\n');
+  return card('投票しました', `${picked}\n-# 投票は匿名で記録されます。選択肢の「投票する」で変更、取り消すボタンで取り消せます。`, colors.success);
+}

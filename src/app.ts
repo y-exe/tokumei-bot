@@ -6,6 +6,9 @@ import {
 import { ZodError } from 'zod';
 import { isBotAdmin } from './domain/permissions.js';
 import { isPostingChannel, type PostingChannel } from './domain/channels.js';
+import { randomUUID } from 'node:crypto';
+import { parsePollDuration, pollData, pollView, pollVotedView } from './ui/poll.js';
+import type { PollRow } from './infra/store.js';
 import { defaults, defaultPanelDescription, isDefaultPanelDescription, exportTemplate, importTemplate, resolveConfig, parseRetention, allowsDirectPosts, type Config, type Overrides } from './domain/config.js';
 import { UserError, MediaSafetyError, BlockedWordError, FloodControlError, errorMessage } from './domain/errors.js';
 import { maskBlockedWords } from './domain/blocked-words.js';
@@ -87,6 +90,82 @@ export class App {
     if (channel.isThread() && !channel.parent && channel.parentId) await this.client.channels.fetch(channel.parentId);
     return channel;
   }
+  async vote(interaction: import('discord.js').ChatInputCommandInteraction): Promise<void> {
+    // 投票は匿名投稿の設定に依存せず、実行者が送信できるチャンネルならどこでも作れる
+    const settings = await this.store.settings(interaction.guildId!, interaction.channelId!, true);
+    const question = interaction.options.getString('question', true).trim();
+    const options = [1, 2, 3, 4, 5]
+      .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')
+      .filter(value => value.length > 0);
+    if (!question) throw new UserError('投票名を入力してください。');
+    if (options.length < 2) throw new UserError('お題を2つ以上入力してください。');
+    if (new Set(options).size !== options.length) throw new UserError('お題が重複しています。');
+    validateText(question, settings.config, 100);
+    for (const option of options) validateText(option, settings.config, 40);
+    const showResults = interaction.options.getBoolean('results', true);
+    const duration = interaction.options.getString('duration')?.trim();
+    const endsAt = duration ? parsePollDuration(duration) : null;
+    const id = randomUUID();
+    const poll = { question, options, showResults, endsAt: endsAt?.getTime() ?? null, ended: false };
+    const channel = await this.channel(interaction.guildId!, interaction.channelId!, '投票の作成先');
+    // 実行者とBotがそのチャンネルに送信できることを確認する (匿名投稿の設定有無は問わない)
+    const userPermissions = channel.permissionsFor?.(interaction.user.id);
+    if (userPermissions && !userPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このチャンネルにメッセージを送信する権限がありません。');
+    const botPermissions = this.client.user ? channel.permissionsFor?.(this.client.user.id) : null;
+    if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
+    const message = await channel.send(payload([pollView(poll, { counts: options.map(() => 0), voters: 0 }, id)], false));
+    try {
+      await this.store.createPoll({
+        id, guildId: interaction.guildId!, channelId: interaction.channelId!, messageId: message.id,
+        creatorKey: this.store.identityKey(`${interaction.guildId!}:poll`, interaction.user.id),
+        question, options, showResults, endsAt,
+      });
+    } catch (error) { await message.delete().catch(() => undefined); throw error; }
+    const notice = card('投票を作成しました', `この投票は匿名です。開始した人も投票した人も表示されません。\n[投票を開く](https://discord.com/channels/${interaction.guildId}/${interaction.channelId}/${message.id})\n-# あなただけが「投票を終了」で終了できます。${endsAt ? `自動終了: <t:${Math.floor(endsAt.getTime() / 1000)}:f>` : '自動終了の設定はありません。'}\n-# 合計投票数はリアルタイム表示。個別の票数は${showResults ? '投票中から表示します' : '終了後に表示します'}。`, colors.success);
+    await this.respond(interaction, [notice]);
+  }
+  async pollAction(interaction: import('discord.js').ButtonInteraction, id: string): Promise<void> {
+    const poll = await this.store.poll(id);
+    if (!poll || poll.guild_id !== interaction.guildId) throw new UserError('この投票は存在しないか、保存期限を過ぎています。');
+    const userKey = this.store.identityKey(`${poll.guild_id}:poll`, interaction.user.id);
+    const kind = interaction.customId.split(':')[0];
+    if (kind === 'pollend') {
+      if (poll.creator_key !== userKey) throw new UserError('投票を開始した人だけが終了できます。');
+      if (poll.ended_at || !await this.store.endPoll(id)) { await this.respond(interaction, [card('終了済み', 'この投票はすでに終了しています。', colors.info)]); return; }
+      await this.pollRefresh(id);
+      await this.respond(interaction, [card('投票を終了しました', '結果は投票メッセージに表示されています。', colors.success)]);
+      return;
+    }
+    if (poll.ended_at) throw new UserError('この投票は終了しています。');
+    if (kind === 'pollcancel') {
+      const removed = await this.store.cancelPollVote(id, userKey);
+      if (!removed) throw new UserError('この投票は終了しています。');
+      await this.pollRefresh(id); // 合計投票数は常時表示のため再描画
+      await this.respond(interaction, [card('投票を取り消しました', '選択肢の「投票する」で再び投票できます。', colors.success)]);
+      return;
+    }
+    const index = Number(interaction.customId.split(':')[2]);
+    if (!Number.isInteger(index) || index < 0 || index >= poll.options.length) throw new UserError('選択肢を確認してください。');
+    if (!await this.store.castPollVote(id, userKey, index)) throw new UserError('この投票は終了しています。');
+    await this.pollRefresh(id); // 合計投票数は常時表示のため再描画
+    await this.respond(interaction, [pollVotedView(pollData(poll), [index])]);
+  }
+  async pollRefresh(id: string): Promise<void> {
+    const poll = await this.store.poll(id);
+    if (!poll) return;
+    const tally = await this.store.pollTally(id, poll.options.length);
+    const channel = await this.channel(poll.guild_id, poll.channel_id, '投票の表示先').catch(() => null);
+    if (!channel) return;
+    await channel.messages.edit(poll.message_id, payload([pollView(pollData(poll), tally, id)], false)).catch(() => undefined);
+  }
+  async endExpiredPolls(): Promise<void> {
+    for (const poll of await this.store.expiredPolls()) {
+      try {
+        if (!await this.store.endPoll(poll.id)) continue;
+        await this.pollRefresh(poll.id);
+      } catch { console.error('期限切れ投票の終了処理に失敗しました', { poll: poll.id }); }
+    }
+  }
   async respond(interaction: UIInteraction, components: ContainerBuilder[]): Promise<void> {
     if (interaction.deferred || interaction.replied) await interaction.editReply({ components, flags: MessageFlags.IsComponentsV2, allowedMentions: emptyMentions });
     else await interaction.reply(payload(components));
@@ -144,6 +223,7 @@ export class App {
       case 'post':
       case 'image':
       case 'url':
+      case 'vote':
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         break;
     }
@@ -186,6 +266,7 @@ export class App {
         if (stopped.panelId) await channel.messages.edit(stopped.panelId, { content:null,embeds:[], components: [card('匿名投稿は停止中です', '管理者が受付を再開するまで投稿できません。', colors.warning)], flags: MessageFlags.IsComponentsV2 }).catch(() => undefined);
         await this.respond(interaction, [card('受付を停止しました', '過去の投稿の本人操作は引き続き利用できます。再開は /setup または案内の編集から行えます。', colors.success)]); return;
       }
+      case 'vote': await this.vote(interaction); return;
       case 'mine': await this.mine(interaction); return;
       case 'reports': {
         await this.requireManager(interaction);
@@ -315,6 +396,10 @@ export class App {
   }
   async component(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction): Promise<void> {
     const [prefix, id, action] = interaction.customId.split(':');
+    if ((prefix === 'pollvote' || prefix === 'pollcancel' || prefix === 'pollend') && id && interaction.isButton()) {
+      await this.pollAction(interaction, id);
+      return;
+    }
     if (prefix === 'blocked' && id && interaction.isButton()) {
       const session = this.recovery(interaction, id);
       if (action === 'edit') {
