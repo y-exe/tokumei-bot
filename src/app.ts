@@ -90,6 +90,18 @@ export class App {
     if (channel.isThread() && !channel.parent && channel.parentId) await this.client.channels.fetch(channel.parentId);
     return channel;
   }
+  // 投票の作成先: テキスト・アナウンス・スレッドに加え、VC・ステージのテキストチャットも許可する
+  private async pollChannel(guildId: string, channelId: string): Promise<import('discord.js').GuildTextBasedChannel> {
+    const channel = await this.client.channels.fetch(channelId).catch(error => {
+      if (error instanceof DiscordAPIError && [10003, 50001, 50013].includes(Number(error.code)))
+        throw new UserError('投票の作成先（<#' + channelId + '>）を取得できません。チャンネルの存在とBotの閲覧権限を確認してください。');
+      throw error;
+    });
+    if (!channel || channel.isDMBased() || !channel.guild || channel.guild.id !== guildId || !('messages' in channel))
+      throw new UserError('投票の作成先（<#' + channelId + '>）には、このサーバーでBotがメッセージを送れるチャンネル (テキスト・アナウンス・スレッド・VC・ステージ) を指定してください。');
+    return channel as import('discord.js').GuildTextBasedChannel;
+  }
+
   // /vote と !vote の両方から使う投票作成のコア
   private async publishPoll(guildId: string, channelId: string, actorId: string, input: { question: string; options: string[]; showResults: boolean; endsAt: Date | null }): Promise<{ id: string; messageId: string }> {
     // 投票は匿名投稿の設定に依存せず、実行者が送信できるチャンネルならどこでも作れる
@@ -103,7 +115,7 @@ export class App {
     for (const option of options) validateText(option, settings.config, 40);
     const id = randomUUID();
     const poll = { question, options, showResults: input.showResults, endsAt: input.endsAt?.getTime() ?? null, ended: false };
-    const channel = await this.channel(guildId, channelId, '投票の作成先');
+    const channel = await this.pollChannel(guildId, channelId);
     const botPermissions = this.client.user ? channel.permissionsFor?.(this.client.user.id) : null;
     if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
     const message = await channel.send(payload([pollView(poll, { counts: options.map(() => 0), voters: 0 }, id)], false));
@@ -120,7 +132,7 @@ export class App {
   async vote(interaction: import('discord.js').ChatInputCommandInteraction): Promise<void> {
     const guildId = interaction.guildId!, channelId = interaction.channelId!;
     // 実行者がそのチャンネルに送信できることを確認する (匿名投稿の設定有無は問わない)
-    const target = await this.channel(guildId, channelId, '投票の作成先');
+    const target = await this.pollChannel(guildId, channelId);
     const userPermissions = target.permissionsFor?.(interaction.user.id);
     if (userPermissions && !userPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このチャンネルにメッセージを送信する権限がありません。');
     const question = interaction.options.getString('question', true).trim();
@@ -198,7 +210,7 @@ export class App {
     const poll = await this.store.poll(id);
     if (!poll) return;
     const tally = await this.store.pollTally(id, poll.options.length);
-    const channel = await this.channel(poll.guild_id, poll.channel_id, '投票の表示先').catch(() => null);
+    const channel = await this.pollChannel(poll.guild_id, poll.channel_id).catch(() => null);
     if (!channel) return;
     await channel.messages.edit(poll.message_id, payload([pollView(pollData(poll), tally, id)], false)).catch(() => undefined);
   }

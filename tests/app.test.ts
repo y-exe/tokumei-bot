@@ -659,7 +659,7 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   store.cancelPollVote = async () => true;
   store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
   store.endPoll = async () => true;
-  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, send: async () => { sent++; return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async () => { sent++; return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
   bot.respond = async (_interaction: never, components: never) => { replies.push(components); };
   await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } }) as never);
   assert.equal(sent, 1);
@@ -689,7 +689,7 @@ test('!vote はテキスト構文を解釈して匿名投票を作成し、コ�
   store.settings = async () => ({ ...structuredClone(snapshot), enabled: false });
   store.createPoll = async (input: unknown) => { created.push(input); };
   let deleted = 0;
-  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, send: async () => ({ id: 'm2', delete: async () => {} }), messages: { edit: async () => {} } }) } as never;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async () => ({ id: 'm2', delete: async () => {} }), messages: { edit: async () => {} } }) } as never;
   const message = {
     inGuild: () => true, author: { bot: false, id: 'alice' }, webhookId: null,
     guildId: 'g', channelId: 'c', content: '!vote あなたは...？ q1:社会人 q2:学生 r:false d:3d',
