@@ -48,6 +48,7 @@ const lookup = primary && process.env.LOOKUP_TAILSCALE_ORIGIN ?
   lookupServer(store,client,process.env.LOOKUP_TAILSCALE_ORIGIN,(process.env.LOOKUP_ALLOWED_TAILSCALE_LOGINS??'').split(',').map(login=>login.trim()).filter(Boolean),Number(process.env.LOOKUP_PORT??8765)) : undefined;
 client.on(Events.MessageCreate, message => {
   void guardChannel(message, store, app.panels).catch(() => console.error('匿名チャンネルの通常投稿を確認できませんでした。'));
+  void app.voteMessage(message).catch(() => console.error('!voteの処理に失敗しました。'));
 });
 client.on(Events.InteractionCreate, interaction => {
   void app.handle(interaction);

@@ -56,6 +56,28 @@ function pollOptionText(poll: PollData, tally: PollTally, total: number, index: 
   return `${letter} **${label}**\n-# \`${bar(ratio)}\` **${Math.round(ratio * 100)}%** ・ ${count}票`;
 }
 
+// !vote のテキスト引数を解釈する: 「投票名 q1:選択肢 q2:選択肢 r:on/off d:30m」
+// 値に空白を含めたい場合はキーの続きとしてつなげる (例: q3:不登校 又はニート)
+export function parseVoteText(value: string): { question: string; options: string[]; showResults: boolean; endsAt: Date | null } {
+  const buckets: Record<string, string[]> = {};
+  let current: string | null = null;
+  for (const token of value.trim().split(/\s+/)) {
+    const keyed = token.match(/^(q[1-5]|r|d):([\s\S]*)$/);
+    if (keyed) current = keyed[1]!;
+    else if (current === null) current = 'question';
+    const bucket = buckets[current] ?? (buckets[current] = []);
+    bucket.push(keyed ? keyed[2]! : token);
+  }
+  const question = (buckets.question ?? []).join(' ').trim();
+  const options = [1, 2, 3, 4, 5].map(n => (buckets[`q${n}`] ?? []).join(' ').trim()).filter(value => value.length > 0);
+  const rawResults = (buckets.r ?? []).join(' ').trim().toLowerCase();
+  if (rawResults && !['true', 'false', 'on', 'off'].includes(rawResults)) throw new UserError('表示設定 (r:) は true/false または on/off で指定してください。');
+  const showResults = !rawResults || rawResults === 'true' || rawResults === 'on';
+  const duration = (buckets.d ?? []).join(' ').trim();
+  const endsAt = duration ? parsePollDuration(duration) : null;
+  return { question, options, showResults, endsAt };
+}
+
 // 選択肢の行: テキストの右に投票ボタン (Section + Button accessory)
 function pollOptionSection(pollId: string, poll: PollData, tally: PollTally, total: number, index: number): SectionBuilder {
   return new SectionBuilder()
@@ -71,9 +93,9 @@ function pollFooterText(poll: PollData, tally: PollTally, total: number): string
   const ends = poll.endsAt ? Math.floor(poll.endsAt / 1000) : null;
   const status = poll.ended
     ? `-# ${uiEmoji.check} **終了した投票**${ends ? ` ・ 終了: <t:${ends}:f>` : ''}`
-    : `-# ${uiEmoji.time} 終了: ${poll.endsAt ? `<t:${ends}:R> (<t:${ends}:f>)` : 'なし'}`;
+    : `-# ${uiEmoji.time} 自動終了: ${poll.endsAt ? `<t:${ends}:R> (<t:${ends}:f>)` : 'なし'}`;
   // 合計投票数はどちらのモードでもリアルタイム表示。個別の票数はshowResultsがfalseなら伏せる
-  const voters = `-# ${uiEmoji.reporter} ${tally.voters}人が投票${poll.ended || poll.showResults ? ` (総${total}票)` : ''} ・ 🔒 匿名投票: 誰がどれに投票したかは表示されません`;
+  const voters = `-# ${uiEmoji.reporter} ${tally.voters}人が投票${poll.ended || poll.showResults ? ` (総${total}票)` : ''}`;
   return `${status}\n${voters}`;
 }
 
@@ -100,7 +122,7 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   container.addSeparatorComponents(new SeparatorBuilder());
   if (poll.ended) container.addTextDisplayComponents(text(pollFooterText(poll, tally, total)));
   else container.addSectionComponents(pollFooterSection(pollId, poll, tally, total));
-  if (!poll.ended) container.addActionRowComponents(row(button(`pollend:${pollId}`, '投票を終了(投票開始者専用)', ButtonStyle.Danger)));
+  if (!poll.ended) container.addActionRowComponents(row(button(`pollend:${pollId}`, '投票を終了(投票開始者のみ)', ButtonStyle.Danger)));
   return container;
 }
 

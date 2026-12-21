@@ -674,5 +674,42 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   assert.equal(edited, 2);
   await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollcancel:poll-1', isButton: () => true }) as never, 'poll-1');
   assert.equal(edited, 3);
+  store.cancelPollVote = async () => false; // 未投票での取消
+  await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollcancel:poll-1', isButton: () => true }) as never, 'poll-1');
+  assert.equal(edited, 3); // 変更がないので再描画しない
+  const last = replies.at(-1) as never[];
+  assert.ok(JSON.stringify(last).includes('投票していませんでした'));
 });
+
+test('!vote はテキスト構文を解釈して匿名投票を作成し、コマンドメッセージを削除する', async () => {
+  const bot = app();
+  const created: unknown[] = []; const replies: unknown[] = [];
+  const store = bot.store as unknown as Record<string, unknown>;
+  store.identityKey = (_scope: string, id: string) => `key-${id}`;
+  store.settings = async () => ({ ...structuredClone(snapshot), enabled: false });
+  store.createPoll = async (input: unknown) => { created.push(input); };
+  let deleted = 0;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, send: async () => ({ id: 'm2', delete: async () => {} }), messages: { edit: async () => {} } }) } as never;
+  const message = {
+    inGuild: () => true, author: { bot: false, id: 'alice' }, webhookId: null,
+    guildId: 'g', channelId: 'c', content: '!vote あなたは...？ q1:社会人 q2:学生 r:false d:3d',
+    member: null, guild: { members: { fetch: async () => null } },
+    delete: async () => { deleted++; },
+    reply: async (options: unknown) => { replies.push(options); },
+  };
+  await bot.voteMessage(message as never);
+  assert.equal(deleted, 1); // コマンドメッセージを削除して作成者を匿名にする
+  assert.equal(created.length, 1);
+  const record = created[0] as Record<string, unknown>;
+  assert.equal(record.question, 'あなたは...？');
+  assert.deepEqual(record.options, ['社会人', '学生']);
+  assert.equal(record.showResults, false);
+  assert.ok(record.endsAt instanceof Date);
+  // 無効な入力と連続実行はエラー返信になり、投票は増えない
+  await bot.voteMessage({ ...message, content: '!vote 無効 q1:ひとつだけ' } as never);
+  await bot.voteMessage({ ...message, content: '!vote 再度 q1:A q2:B' } as never);
+  assert.equal(created.length, 1);
+  assert.equal(replies.length, 2);
+});
+
 
