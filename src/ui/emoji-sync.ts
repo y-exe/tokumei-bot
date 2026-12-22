@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import sharp from '../media/sharp.js';
+import { diagnosticDetails } from '../infra/diagnostics.js';
 import { emojiDefinitions, fallbackEmoji, type EmojiKey } from './emojis.js';
 
 export interface ApplicationEmoji { id: string; name: string; animated?: boolean; }
@@ -37,7 +38,7 @@ export async function syncApplicationEmojis(api: EmojiApi, assets?: EmojiAsset[]
       try {
         found = await api.create(definition.name, image);
         existing.push(found); created++;
-      } catch { failed.push(key); continue; }
+      } catch (error) { console.error(`絵文字 ${definition.name} を追加できませんでした。`, diagnosticDetails(error)); failed.push(key); continue; }
     }
     mappings[key] = `<${found.animated ? 'a' : ''}:${found.name}:${found.id}>`;
   }
