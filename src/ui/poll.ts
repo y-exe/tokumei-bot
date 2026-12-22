@@ -159,9 +159,9 @@ export function pollHelp(config: Config): ContainerBuilder {
 ゲージと票数はリアルタイムで更新されます。開始者が**票数を非表示**にした投票では、投票人数だけが表示され、票数は終了後に開票されます。`));
   result.addSeparatorComponents(new SeparatorBuilder());
   result.addTextDisplayComponents(text(`### ${uiEmoji.info} 匿名性と保存
-**開始した人も投票した人も、名前が表示されることはありません。**
+**投票した人の名前が表示されることはありません。**
 投票の記録は本人確認用の匿名キーのみで、実ユーザーIDは保存しません。投票データは**作成から60日・終了後7日**でBotのDBから削除されます。
--# 開始者のユーザーIDは終了操作の確認のためだけに保存します。`));
+-# 開始者は「ユーザーが/voteを使用」として表示されます (!voteでの作成なら非公開)。`));
   if (config.policy.rulesUrl) result.addActionRowComponents(row(new ButtonBuilder().setLabel('サーバールールを開く').setStyle(ButtonStyle.Link).setURL(config.policy.rulesUrl)));
   return result;
 }

@@ -19,7 +19,7 @@ function app() {
     new SecretBox(randomBytes(32).toString('base64')), new MediaService());
 }
 function interaction(overrides: Record<string, unknown> = {}) {
-  return { guildId: 'g', channelId: 'c', user: { id: 'alice' }, member: { roles: [] }, memberPermissions: new PermissionsBitField(0n), isCommand:()=>false, deferReply: async () => {}, editReply: async () => {}, ...overrides } as unknown as RepliableInteraction;
+  return { guildId: 'g', channelId: 'c', user: { id: 'alice' }, member: { roles: [] }, memberPermissions: new PermissionsBitField(0n), isCommand:()=>false, deferReply: async () => {}, editReply: async () => {}, followUp: async () => {}, ...overrides } as unknown as RepliableInteraction;
 }
 
 test('プレビューは全体のメモリ上限を超えるデータを保持しない', () => {
@@ -650,7 +650,7 @@ test('保存0の投稿履歴画面はログを照会せず、利用できない�
 test('/vote は匿名投票を作成し、投票は本人確認と集計更新、終了は開始者のみ可能', async () => {
   const bot = app();
   const created: unknown[] = [];
-  let sent = 0, edited = 0; const replies: unknown[][] = [];
+  let sent = 0, edited = 0; let sentPayload = ''; const replies: unknown[][] = []; const follows: unknown[] = [];
   const store = bot.store as unknown as Record<string, unknown>;
   store.identityKey = (_scope: string, id: string) => `key-${id}`;
   store.createPoll = async (input: unknown) => { created.push(input); };
@@ -662,11 +662,14 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   (bot as unknown as { pollRefreshDelay: number; pollRefreshInterval: number }).pollRefreshDelay = 0; // 集計の再描画を即時化
   (bot as unknown as { pollRefreshInterval: number }).pollRefreshInterval = 0;
   const flush = () => new Promise(resolve => setTimeout(resolve, 10));
-  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async () => { sent++; return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async (p: unknown) => { sent++; sentPayload = JSON.stringify(p); return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
   bot.respond = async (_interaction: never, components: never) => { replies.push(components); };
-  await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } }) as never);
-  assert.equal(sent, 1);
+  await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } , editReply: async (p: unknown) => { sent++; sentPayload = JSON.stringify(p); return { id: 'm-poll', delete: async () => {} }; }, followUp: async (p: unknown) => { follows.push(p); } }) as never);
+  assert.equal(sent, 1); // 投票カードは元応答 (editReply) として投稿される
+  assert.ok(!sentPayload.includes('が投票を開始しました')); // 開始者行は廃止 (標準の「/voteを使用」表示に任せる)
   assert.equal(created.length, 1);
+  assert.equal(follows.length, 1);
+  assert.ok(JSON.stringify(follows[0]).includes('投票を作成しました')); // 完了通知はエフェメラルフォローアップ
   const record = created[0] as Record<string, unknown>;
   assert.equal(record.creatorKey, 'alice');
   assert.deepEqual(record.options, ['社会人', '学生']);

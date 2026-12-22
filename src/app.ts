@@ -103,7 +103,8 @@ export class App {
   }
 
   // /vote と !vote の両方から使う投票作成のコア
-  private async publishPoll(guildId: string, channelId: string, actorId: string, input: { question: string; options: string[]; showResults: boolean; endsAt: Date | null }): Promise<{ id: string; messageId: string }> {
+  // sendを指定するとその手段で投票カードを投稿する (/voteは元応答にして標準の「/voteを使用」表示を付ける)
+  private async publishPoll(guildId: string, channelId: string, actorId: string, input: { question: string; options: string[]; showResults: boolean; endsAt: Date | null }, send?: (components: Parameters<typeof payload>[0]) => Promise<{ id: string; delete: () => Promise<unknown> }>): Promise<{ id: string; messageId: string }> {
     // 投票は匿名投稿の設定に依存せず、実行者が送信できるチャンネルならどこでも作れる
     const settings = await this.store.settings(guildId, channelId, true);
     const question = input.question.trim();
@@ -118,7 +119,8 @@ export class App {
     const channel = await this.pollChannel(guildId, channelId);
     const botPermissions = this.client.user ? channel.permissionsFor?.(this.client.user.id) : null;
     if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
-    const message = await channel.send(payload([pollView(poll, { counts: options.map(() => 0), voters: 0 }, id)], false));
+    const components = [pollView(poll, { counts: options.map(() => 0), voters: 0 }, id)];
+    const message = send ? await send(components) : await channel.send(payload(components, false));
     try {
       await this.store.createPoll({
         id, guildId, channelId, messageId: message.id,
@@ -130,21 +132,29 @@ export class App {
   }
 
   async vote(interaction: import('discord.js').ChatInputCommandInteraction): Promise<void> {
-    const guildId = interaction.guildId!, channelId = interaction.channelId!;
-    // 実行者がそのチャンネルに送信できることを確認する (匿名投稿の設定有無は問わない)
-    const target = await this.pollChannel(guildId, channelId);
-    const userPermissions = target.permissionsFor?.(interaction.user.id);
-    if (userPermissions && !userPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このチャンネルにメッセージを送信する権限がありません。');
-    const question = interaction.options.getString('question', true).trim();
-    const options = [1, 2, 3, 4, 5]
-      .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')
-      .filter(value => value.length > 0);
-    const showResults = interaction.options.getBoolean('results', true);
-    const duration = interaction.options.getString('duration')?.trim();
-    const endsAt = duration ? parsePollDuration(duration) : null;
-    const created = await this.publishPoll(guildId, channelId, interaction.user.id, { question, options, showResults, endsAt });
-    const notice = card('投票を作成しました', `この投票は匿名です。開始した人も投票した人も表示されません。\n[投票を開く](https://discord.com/channels/${guildId}/${channelId}/${created.messageId})\n-# あなただけが「投票を終了」で終了できます。${endsAt ? `自動終了: <t:${Math.floor(endsAt.getTime() / 1000)}:f>` : '自動終了の設定はありません。'}\n-# 合計投票数はリアルタイム表示。個別の票数は${showResults ? '投票中から表示します' : '終了後に表示します'}。`, colors.success);
-    await this.respond(interaction, [notice]);
+    // 投票カードは元応答として投稿し、開始者はDiscord標準の「実行者が/voteを使用」表示で示す。
+    // 元応答は公開になるため、完了通知とエラーは本人にだけ見えるフォローアップで伝える (!voteと同じ扱い)
+    try {
+      const guildId = interaction.guildId!, channelId = interaction.channelId!;
+      // 実行者がそのチャンネルに送信できることを確認する (匿名投稿の設定有無は問わない)
+      const target = await this.pollChannel(guildId, channelId);
+      const userPermissions = target.permissionsFor?.(interaction.user.id);
+      if (userPermissions && !userPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このチャンネルにメッセージを送信する権限がありません。');
+      const question = interaction.options.getString('question', true).trim();
+      const options = [1, 2, 3, 4, 5]
+        .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')
+        .filter(value => value.length > 0);
+      const showResults = interaction.options.getBoolean('results', true);
+      const duration = interaction.options.getString('duration')?.trim();
+      const endsAt = duration ? parsePollDuration(duration) : null;
+      const created = await this.publishPoll(guildId, channelId, interaction.user.id, { question, options, showResults, endsAt }, components => interaction.editReply(payload(components, false)));
+      const notice = card('投票を作成しました', `投票した人の名前は記録されません。開始者は「あなたが/voteを使用」として表示されます。\n[投票を開く](https://discord.com/channels/${guildId}/${channelId}/${created.messageId})\n-# あなただけが「投票を終了」で終了できます。${endsAt ? `自動終了: <t:${Math.floor(endsAt.getTime() / 1000)}:f>` : '自動終了の設定はありません。'}\n-# 合計投票数はリアルタイム表示。個別の票数は${showResults ? '投票中から表示します' : '終了後に表示します'}。`, colors.success);
+      await interaction.followUp(payload([notice]));
+    } catch (error) {
+      const detail = error instanceof UserError ? error.message : '投票を作成できませんでした。';
+      if (!(error instanceof UserError)) console.error('/voteの処理に失敗しました', error);
+      await interaction.followUp(payload([card('投票を作成できません', detail, colors.warning)])).catch(() => undefined);
+    }
   }
 
   // !vote テキストコマンド (例: !vote あなたは...？ q1:社会人 q2:学生 r:false d:3d)
@@ -330,8 +340,11 @@ export class App {
       case 'post':
       case 'image':
       case 'url':
-      case 'vote':
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        break;
+      case 'vote':
+        // 投票カードを元応答として投稿するため非公開deferにはしない (標準の「/voteを使用」表示を付ける)
+        await interaction.deferReply();
         break;
     }
     const settings = await this.store.settings(interaction.guildId!, interaction.channelId!);
