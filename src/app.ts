@@ -416,6 +416,15 @@ export class App {
       await this.panels.restore(guildId, channelId).catch(() => console.error(`起動時の案内確認に失敗しました(チャンネル:${channelId})`));
     }
   }
+  // 起動時に既存の投票を最新の表示へ再描画する (コード更新後も表示を揃える)
+  async auditPolls(): Promise<number> {
+    const polls = await this.store.allPolls();
+    for (const poll of polls) {
+      try { await this.pollRefresh(poll.id); }
+      catch { console.error('起動時の投票再描画に失敗しました', { poll: poll.id }); }
+    }
+    return polls.length;
+  }
   async refreshReportNotices(guildId?:string,channelId?:string):Promise<void>{
     for await(const notice of this.store.openReportNotices(guildId,channelId)){
       try{

@@ -740,3 +740,19 @@ test('投票ボタンが殺到しても投票メッセージの再描画は1回�
   await new Promise(resolve => setTimeout(resolve, 1600));
   assert.equal(edited, 2);
 });
+
+test('起動時の監査で既存の投票を最新の表示で再描画する', async () => {
+  const bot = app();
+  const edited: string[] = [];
+  const rows = [
+    { id: 'poll-1', guild_id: 'g', channel_id: 'c', message_id: 'm-1', question: 'あなたは...？', options: ['社会人', '学生'], creator_key: 'k1', show_results: true, ends_at: null, ended_at: null, created_at: new Date() },
+    { id: 'poll-2', guild_id: 'g', channel_id: 'c', message_id: 'm-2', question: '終了済み', options: ['A', 'B'], creator_key: 'k2', show_results: true, ends_at: null, ended_at: new Date(), created_at: new Date() },
+  ];
+  const store = bot.store as unknown as Record<string, unknown>;
+  store.allPolls = async () => rows;
+  store.poll = async (id: string) => rows.find(row => row.id === id) ?? null;
+  store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, messages: { edit: async (id: string) => { edited.push(id); } } }) } as never;
+  assert.equal(await bot.auditPolls(), 2);
+  assert.deepEqual(edited.sort(), ['m-1', 'm-2']); // 終了済みも含めて全件再描画
+});

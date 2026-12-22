@@ -78,6 +78,9 @@ client.once(Events.ClientReady, async ready => {
     if (result.failed.length) console.error(`絵文字を追加できなかったため標準表示を使用します: ${result.failed.join('・')}`);
   } catch { console.error('案内用絵文字の同期に失敗したため標準表示を使用します。'); }
   await app.auditPanels(shardId === null ? undefined : guildId => client.guilds.cache.has(guildId)).catch(() => console.error('起動時の案内確認に失敗しました。'));
+  const pollCount = await app.auditPolls().catch(() => null);
+  if (pollCount === null) console.error('起動時の投票再描画に失敗しました。');
+  else if (pollCount > 0) console.info(`起動時の投票再描画: ${pollCount}件`);
   if (primary) await app.refreshReportNotices().catch(() => console.error('起動時の通報案内更新に失敗しました。'));
   console.info(`匿名Bot v2 起動完了${shardId !== null ? ` (シャード${shardId})` : ''}: ${ready.user.username}`);
 });

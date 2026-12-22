@@ -1,17 +1,23 @@
 import { ButtonBuilder, ButtonStyle, ContainerBuilder, SectionBuilder, SeparatorBuilder, SeparatorSpacingSize } from 'discord.js';
-import { button, card, colors, row, text } from './components.js';
-import { uiEmoji } from './emojis.js';
+import { button, card, colors, legalLinks, row, text } from './components.js';
+import { uiEmoji, type EmojiKey } from './emojis.js';
 import { UserError } from '../domain/errors.js';
 import type { PollRow } from '../infra/store.js';
 
-// 本家のpoll相当の選択肢記号
-const pollOptionLetters = ['🇦', '🇧', '🇨', '🇩', '🇪'];
-export const pollMaxOptions = pollOptionLetters.length;
+export const pollMaxOptions = 5;
 
-// 本家の塗りつぶしバーの近似 (code blockで等幅表示)
-function bar(ratio: number, width = 10): string {
-  const filled = Math.max(0, Math.min(width, Math.round(ratio * width)));
-  return `${'█'.repeat(filled)}${'░'.repeat(width - filled)}`;
+// 選択肢の番号 (起動時にTwemojiから登録したアプリ絵文字。未登録時はunicode代替)
+export const pollOptionMark = (index: number): string => uiEmoji[`poll${index + 1}` as EmojiKey] ?? '❓';
+
+// ゲージ: 7セグメント×4分割の塗り絵文字 (約3.6%刻み)。両端は丸いキャップ、中間は四角で繋げる
+export const gaugeSegments = 7, gaugeSteps = 4;
+export function gauge(ratio: number, segments = gaugeSegments): string {
+  const units = Math.max(0, Math.min(segments * gaugeSteps, Math.round(ratio * segments * gaugeSteps)));
+  return Array.from({ length: segments }, (_, i) => {
+    const state = Math.max(0, Math.min(gaugeSteps, units - i * gaugeSteps));
+    const side = i === 0 ? 'L' : i === segments - 1 ? 'R' : 'M';
+    return uiEmoji[`gauge${side}${state}` as EmojiKey];
+  }).join('');
 }
 
 export interface PollData {
@@ -47,13 +53,13 @@ export function parsePollDuration(value: string): Date {
 }
 
 // 選択肢のテキスト (終了済みはこれだけ、進行中はSectionの右に投票ボタン)
-function pollOptionText(poll: PollData, tally: PollTally, total: number, index: number): string {
-  const letter = pollOptionLetters[index] ?? '❓';
+export function pollOptionText(poll: PollData, tally: PollTally, total: number, index: number, segments = gaugeSegments): string {
+  const mark = pollOptionMark(index);
   const label = poll.options[index] ?? '';
-  if (!poll.ended && !poll.showResults) return `${letter} **${label}**\n-# 🔒 票数は終了後に表示されます`;
+  if (!poll.ended && !poll.showResults) return `${mark} **${label}**\n-# 🔒 票数は終了後に表示されます`;
   const count = tally.counts[index] ?? 0;
   const ratio = total > 0 ? count / total : 0;
-  return `${letter} **${label}**\n-# \`${bar(ratio)}\` **${Math.round(ratio * 100)}%** ・ ${count}票`;
+  return `${mark} **${label}**\n-# ${gauge(ratio, segments)} **${Math.round(ratio * 100)}%** ・ ${count}票`;
 }
 
 // !vote のテキスト引数を解釈する: 「投票名 q1:選択肢 q2:選択肢 r:on/off d:30m」
@@ -79,9 +85,9 @@ export function parseVoteText(value: string): { question: string; options: strin
 }
 
 // 選択肢の行: テキストの右に投票ボタン (Section + Button accessory)
-function pollOptionSection(pollId: string, poll: PollData, tally: PollTally, total: number, index: number): SectionBuilder {
+export function pollOptionSection(pollId: string, poll: PollData, tally: PollTally, total: number, index: number, segments = gaugeSegments): SectionBuilder {
   return new SectionBuilder()
-    .addTextDisplayComponents(text(pollOptionText(poll, tally, total, index)))
+    .addTextDisplayComponents(text(pollOptionText(poll, tally, total, index, segments)))
     .setButtonAccessory(new ButtonBuilder()
       .setCustomId(`pollvote:${pollId}:${index}`)
       .setLabel('投票する')
@@ -117,17 +123,19 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   for (const [index] of poll.options.entries()) {
     if (poll.ended) container.addTextDisplayComponents(text(pollOptionText(poll, tally, total, index)));
     else container.addSectionComponents(pollOptionSection(pollId, poll, tally, total, index));
-    container.addSeparatorComponents(divider());
+    // 区切りは選択肢の間だけにして、フッター前は1本にまとめる
+    if (index < poll.options.length - 1) container.addSeparatorComponents(divider());
   }
   container.addSeparatorComponents(new SeparatorBuilder());
   if (poll.ended) container.addTextDisplayComponents(text(pollFooterText(poll, tally, total)));
   else container.addSectionComponents(pollFooterSection(pollId, poll, tally, total));
   if (!poll.ended) container.addActionRowComponents(row(button(`pollend:${pollId}`, '投票を終了(投票開始者のみ)', ButtonStyle.Danger)));
+  container.addTextDisplayComponents(text(`-# ${legalLinks}`));
   return container;
 }
 
 // 投票時の本人向け確認 (ephemeral)。票の変更はタイトルを変える
 export function pollVotedView(poll: PollData, choices: number[], changed = false): ContainerBuilder {
-  const picked = choices.map(index => `${pollOptionLetters[index] ?? '?'} ${poll.options[index]}`).join('\n');
+  const picked = choices.map(index => `${pollOptionMark(index)} ${poll.options[index]}`).join('\n');
   return card(changed ? '票を変更しました' : '投票しました', `${picked}\n-# 投票は匿名で記録されます。選択肢の「投票する」で変更、取り消すボタンで取り消せます。`, colors.success);
 }

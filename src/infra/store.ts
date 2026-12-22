@@ -661,6 +661,10 @@ export class Store {
     const rows = (await this.pool.query('SELECT * FROM v2_polls WHERE ended_at IS NULL AND ends_at IS NOT NULL AND ends_at<=now()')).rows;
     return rows.map((row: Record<string, unknown>) => this.pollRow(row)!).filter((row): row is PollRow => row !== null);
   }
+  async allPolls(): Promise<PollRow[]> {
+    const rows = (await this.pool.query('SELECT * FROM v2_polls ORDER BY created_at')).rows;
+    return rows.map((row: Record<string, unknown>) => this.pollRow(row)!).filter((row): row is PollRow => row !== null);
+  }
 
   async cleanup(): Promise<void> {
     await this.transaction(async client => {

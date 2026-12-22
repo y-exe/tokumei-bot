@@ -1,6 +1,10 @@
 export const fallbackEmoji = {
   check: '✅', flag: '🚩', warning: '⚠️', info: 'ℹ️', error: '❌',
   time: '🕒', content: '📝', count: '🔢', reporter: '👤',
+  poll1: '1️⃣', poll2: '2️⃣', poll3: '3️⃣', poll4: '4️⃣', poll5: '5️⃣',
+  gaugeL0: '░', gaugeL1: '▎', gaugeL2: '▌', gaugeL3: '▋', gaugeL4: '█',
+  gaugeM0: '░', gaugeM1: '▎', gaugeM2: '▌', gaugeM3: '▋', gaugeM4: '█',
+  gaugeR0: '░', gaugeR1: '▎', gaugeR2: '▌', gaugeR3: '▋', gaugeR4: '█',
 } as const;
 export type EmojiKey = keyof typeof fallbackEmoji;
 export const uiEmoji: Record<EmojiKey, string> = { ...fallbackEmoji };
@@ -14,4 +18,24 @@ export const emojiDefinitions: Record<EmojiKey, { name: string; legacyName: stri
   content: { name: 'tm_content', legacyName: 'legacy_5' },
   count: { name: 'tm_count', legacyName: 'legacy_8' },
   reporter: { name: 'tm_reporter', legacyName: 'legacy_7' },
+  poll1: { name: 'tm_poll1', legacyName: 'tm_poll1' },
+  poll2: { name: 'tm_poll2', legacyName: 'tm_poll2' },
+  poll3: { name: 'tm_poll3', legacyName: 'tm_poll3' },
+  poll4: { name: 'tm_poll4', legacyName: 'tm_poll4' },
+  poll5: { name: 'tm_poll5', legacyName: 'tm_poll5' },
+  gaugeL0: { name: 'tm_gauge_l0', legacyName: 'tm_gauge_l0' },
+  gaugeL1: { name: 'tm_gauge_l1', legacyName: 'tm_gauge_l1' },
+  gaugeL2: { name: 'tm_gauge_l2', legacyName: 'tm_gauge_l2' },
+  gaugeL3: { name: 'tm_gauge_l3', legacyName: 'tm_gauge_l3' },
+  gaugeL4: { name: 'tm_gauge_l4', legacyName: 'tm_gauge_l4' },
+  gaugeM0: { name: 'tm_gauge_m0', legacyName: 'tm_gauge_m0' },
+  gaugeM1: { name: 'tm_gauge_m1', legacyName: 'tm_gauge_m1' },
+  gaugeM2: { name: 'tm_gauge_m2', legacyName: 'tm_gauge_m2' },
+  gaugeM3: { name: 'tm_gauge_m3', legacyName: 'tm_gauge_m3' },
+  gaugeM4: { name: 'tm_gauge_m4', legacyName: 'tm_gauge_m4' },
+  gaugeR0: { name: 'tm_gauge_r0', legacyName: 'tm_gauge_r0' },
+  gaugeR1: { name: 'tm_gauge_r1', legacyName: 'tm_gauge_r1' },
+  gaugeR2: { name: 'tm_gauge_r2', legacyName: 'tm_gauge_r2' },
+  gaugeR3: { name: 'tm_gauge_r3', legacyName: 'tm_gauge_r3' },
+  gaugeR4: { name: 'tm_gauge_r4', legacyName: 'tm_gauge_r4' },
 };
