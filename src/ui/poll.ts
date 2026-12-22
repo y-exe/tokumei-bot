@@ -160,7 +160,8 @@ export function pollHelp(config: Config): ContainerBuilder {
   result.addSeparatorComponents(new SeparatorBuilder());
   result.addTextDisplayComponents(text(`### ${uiEmoji.info} 匿名性と保存
 **開始した人も投票した人も、名前が表示されることはありません。**
-投票の記録は本人確認用の匿名キーのみで、実ユーザーIDは保存しません。投票データは**作成から60日・終了後7日**でBotのDBから削除されます。`));
+投票の記録は本人確認用の匿名キーのみで、実ユーザーIDは保存しません。投票データは**作成から60日・終了後7日**でBotのDBから削除されます。
+-# 開始者のユーザーIDは終了操作の確認のためだけに保存します。`));
   if (config.policy.rulesUrl) result.addActionRowComponents(row(new ButtonBuilder().setLabel('サーバールールを開く').setStyle(ButtonStyle.Link).setURL(config.policy.rulesUrl)));
   return result;
 }

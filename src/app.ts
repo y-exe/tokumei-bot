@@ -122,7 +122,7 @@ export class App {
     try {
       await this.store.createPoll({
         id, guildId, channelId, messageId: message.id,
-        creatorKey: this.store.identityKey(`${guildId}:poll`, actorId),
+        creatorKey: actorId, // 作成者はHMAC化せずユーザーIDのまま保存する (終了操作の確認用)
         question, options, showResults: input.showResults, endsAt: input.endsAt,
       });
     } catch (error) { await message.delete().catch(() => undefined); throw error; }
@@ -188,7 +188,8 @@ export class App {
     const userKey = this.store.identityKey(`${poll.guild_id}:poll`, interaction.user.id);
     const kind = interaction.customId.split(':')[0];
     if (kind === 'pollend') {
-      if (poll.creator_key !== userKey) throw new UserError('投票を開始した人だけが終了できます。');
+      // 作成者はユーザーIDで判定。旧投票はHMAC化されたキーで保存されているため両方を受け入れる
+      if (poll.creator_key !== interaction.user.id && poll.creator_key !== userKey) throw new UserError('投票を開始した人だけが終了できます。');
       if (poll.ended_at || !await this.store.endPoll(id)) {
         // 終了済みでも表示が進行中のまま残っている場合はここで直す
         await this.pollRefresh(id);

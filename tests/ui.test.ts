@@ -313,6 +313,7 @@ test('投票のヘルプはサーバー固有ルール・ルールURL・保存�
   assert.ok(view.includes('投票は1日1回まで'));
   assert.ok(view.includes('https://example.com/rules'));
   assert.ok(view.includes('実ユーザーIDは保存しません'));
+  assert.ok(view.includes('開始者のユーザーIDは終了操作の確認のためだけに保存します'));
   assert.ok(view.includes('作成から60日・終了後7日'));
   assert.ok(view.includes('票を変更'));
 });

@@ -668,7 +668,7 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   assert.equal(sent, 1);
   assert.equal(created.length, 1);
   const record = created[0] as Record<string, unknown>;
-  assert.equal(record.creatorKey, 'key-alice');
+  assert.equal(record.creatorKey, 'alice');
   assert.deepEqual(record.options, ['社会人', '学生']);
   await bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollvote:poll-1:1', isButton: () => true }) as never, 'poll-1');
   await flush();
@@ -795,4 +795,23 @@ test('投票のヘルプは投票チャンネル固有のルール設定を優�
   await bot.component(interaction({ customId: 'pollhelp', isButton: () => true }) as never);
   assert.ok(reply.includes('このチャンネルのルール'));
   assert.ok(!reply.includes('パネルで設定したルール'));
+});
+
+test('投票の終了は作成者のユーザーIDで判定し、旧HMACキーも受け入れる', async () => {
+  const bot = app();
+  const store = bot.store as unknown as Record<string, unknown>;
+  store.identityKey = (_scope: string, id: string) => `key-${id}`;
+  store.poll = async (id: string) => id === 'poll-raw' ? { id, guild_id: 'g', channel_id: 'c', message_id: 'm-raw', question: 'お題', options: ['A', 'B'], creator_key: 'alice', show_results: true, ends_at: null, ended_at: null, created_at: new Date() } : null;
+  store.endPoll = async () => true;
+  store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
+  store.castPollVote = async () => 'cast';
+  store.cancelPollVote = async () => true;
+  (bot as unknown as { pollRefreshDelay: number; pollRefreshInterval: number }).pollRefreshDelay = 0;
+  (bot as unknown as { pollRefreshInterval: number }).pollRefreshInterval = 0;
+  let edited = 0;
+  bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, messages: { edit: async () => { edited++; } } }) } as never;
+  bot.respond = async () => {};
+  await bot.pollAction(interaction({ user: { id: 'alice' }, customId: 'pollend:poll-raw', isButton: () => true }) as never, 'poll-raw');
+  assert.equal(edited, 1); // 終了で開票を再描画
+  await assert.rejects(bot.pollAction(interaction({ user: { id: 'bob' }, customId: 'pollend:poll-raw', isButton: () => true }) as never, 'poll-raw'), /開始した人だけ/);
 });
