@@ -762,9 +762,37 @@ test('投票のヘルプ・詳細はサーバーのルール付きカードを�
   const config = structuredClone(snapshot.config);
   config.policy.rules = '投票ルールです';
   (bot.store as unknown as Record<string, unknown>).settings = async () => ({ ...structuredClone(snapshot), config });
+  (bot.store as unknown as Record<string, unknown>).configuredPanels = async () => [];
   let reply = '';
   bot.respond = async (_interaction: never, components: never) => { reply = JSON.stringify((components as unknown as { toJSON(): unknown }[]).map(component => component.toJSON())); };
   await bot.component(interaction({ customId: 'pollhelp', isButton: () => true }) as never);
   assert.ok(reply.includes('投票ルールです'));
   assert.ok(reply.includes('投票のルール・使い方'));
+});
+
+test('投票のヘルプは投票チャンネルにルール設定がなければ匿名パネルの設定に従う', async () => {
+  const bot = app();
+  const store = bot.store as unknown as Record<string, unknown>;
+  const policy = (rules: string) => ({ ...structuredClone(snapshot), config: { ...structuredClone(snapshot.config), policy: { ...structuredClone(snapshot.config.policy), rules } } });
+  store.settings = async (_guild: string, channel: string) => (channel === 'panel' ? policy('パネルで設定したルール') : policy('個人への攻撃や個人情報の投稿は禁止です。サーバーのルールに従ってご利用ください。'));
+  store.configuredPanels = async () => [{ guildId: 'g', channelId: 'panel', panelId: 'p' }];
+  let reply = '';
+  bot.respond = async (_interaction: never, components: never) => { reply = JSON.stringify((components as unknown as { toJSON(): unknown }[]).map(component => component.toJSON())); };
+  await bot.component(interaction({ customId: 'pollhelp', isButton: () => true }) as never);
+  assert.ok(reply.includes('パネルで設定したルール'));
+  assert.ok(!reply.includes('個人への攻撃や個人情報の投稿は禁止です'));
+});
+
+test('投票のヘルプは投票チャンネル固有のルール設定を優先する', async () => {
+  const bot = app();
+  const store = bot.store as unknown as Record<string, unknown>;
+  const own = { ...structuredClone(snapshot), config: { ...structuredClone(snapshot.config), policy: { ...structuredClone(snapshot.config.policy), rules: 'このチャンネルのルール' } }, overrides: { policy: { rules: 'このチャンネルのルール' } } };
+  const panelSettings = { ...structuredClone(snapshot), config: { ...structuredClone(snapshot.config), policy: { ...structuredClone(snapshot.config.policy), rules: 'パネルで設定したルール' } } };
+  store.settings = async (_guild: string, channel: string) => (channel === 'c' ? own : panelSettings);
+  store.configuredPanels = async () => [{ guildId: 'g', channelId: 'panel', panelId: 'p' }];
+  let reply = '';
+  bot.respond = async (_interaction: never, components: never) => { reply = JSON.stringify((components as unknown as { toJSON(): unknown }[]).map(component => component.toJSON())); };
+  await bot.component(interaction({ customId: 'pollhelp', isButton: () => true }) as never);
+  assert.ok(reply.includes('このチャンネルのルール'));
+  assert.ok(!reply.includes('パネルで設定したルール'));
 });

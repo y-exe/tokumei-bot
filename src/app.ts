@@ -513,7 +513,17 @@ export class App {
     const [prefix, id, action] = interaction.customId.split(':');
     if (prefix === 'pollhelp' && interaction.isButton()) {
       const settings = await this.store.settings(interaction.guildId!, interaction.channelId!, true);
-      await this.respond(interaction, [pollHelp(settings.config)]);
+      // 投票チャンネル固有のルール設定がなければ、匿名つぶやきパネルのチャンネル設定を引き継ぐ
+      let config = settings.config;
+      if (!settings.overrides.policy?.rules) {
+        const panel = (await this.store.configuredPanels())
+          .filter(p => p.guildId === interaction.guildId)
+          .sort((a, b) => a.channelId.localeCompare(b.channelId, undefined, { numeric: true }))[0];
+        if (panel && panel.channelId !== interaction.channelId) {
+          config = (await this.store.settings(interaction.guildId!, panel.channelId, true)).config;
+        }
+      }
+      await this.respond(interaction, [pollHelp(config)]);
       return;
     }
     if ((prefix === 'pollvote' || prefix === 'pollcancel' || prefix === 'pollend') && id && interaction.isButton()) {
