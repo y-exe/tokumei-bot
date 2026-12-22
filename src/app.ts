@@ -7,7 +7,7 @@ import { ZodError } from 'zod';
 import { isBotAdmin } from './domain/permissions.js';
 import { isPostingChannel, type PostingChannel } from './domain/channels.js';
 import { randomUUID } from 'node:crypto';
-import { parsePollDuration, parseVoteText, pollData, pollView, pollVotedView } from './ui/poll.js';
+import { parsePollDuration, parseVoteText, pollData, pollHelp, pollView, pollVotedView } from './ui/poll.js';
 import type { PollRow } from './infra/store.js';
 import { defaults, defaultPanelDescription, isDefaultPanelDescription, exportTemplate, importTemplate, resolveConfig, parseRetention, allowsDirectPosts, type Config, type Overrides } from './domain/config.js';
 import { UserError, MediaSafetyError, BlockedWordError, FloodControlError, errorMessage } from './domain/errors.js';
@@ -511,6 +511,11 @@ export class App {
   }
   async component(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction): Promise<void> {
     const [prefix, id, action] = interaction.customId.split(':');
+    if (prefix === 'pollhelp' && interaction.isButton()) {
+      const settings = await this.store.settings(interaction.guildId!, interaction.channelId!, true);
+      await this.respond(interaction, [pollHelp(settings.config)]);
+      return;
+    }
     if ((prefix === 'pollvote' || prefix === 'pollcancel' || prefix === 'pollend') && id && interaction.isButton()) {
       await this.pollAction(interaction, id);
       return;

@@ -756,3 +756,15 @@ test('起動時の監査で既存の投票を最新の表示で再描画する',
   assert.equal(await bot.auditPolls(), 2);
   assert.deepEqual(edited.sort(), ['m-1', 'm-2']); // 終了済みも含めて全件再描画
 });
+
+test('投票のヘルプ・詳細はサーバーのルール付きカードを返す', async () => {
+  const bot = app();
+  const config = structuredClone(snapshot.config);
+  config.policy.rules = '投票ルールです';
+  (bot.store as unknown as Record<string, unknown>).settings = async () => ({ ...structuredClone(snapshot), config });
+  let reply = '';
+  bot.respond = async (_interaction: never, components: never) => { reply = JSON.stringify((components as unknown as { toJSON(): unknown }[]).map(component => component.toJSON())); };
+  await bot.component(interaction({ customId: 'pollhelp', isButton: () => true }) as never);
+  assert.ok(reply.includes('投票ルールです'));
+  assert.ok(reply.includes('投票のルール・使い方'));
+});

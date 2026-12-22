@@ -4,6 +4,7 @@ import { MessageFlags, ComponentType } from 'discord.js';
 import { defaults, defaultPanelDescription, resolveConfig, urlMethodLabel, parseRetention, retentionLabel, importTemplate, exportTemplate } from '../src/domain/config.js';
 import { panel, panelPayload, payload, help, legalLinks } from '../src/ui/components.js';
 import { postModal } from '../src/ui/modals.js';
+import { pollHelp, pollView } from '../src/ui/poll.js';
 import { editorView, editorModal, managementView, otherView, setupView, reuseSetupView, backupsView, buttonSettingsView, resetConfirmationView, type EditorSession } from '../src/ui/editor.js';
 import { postCard, previewView } from '../src/ui/post.js';
 import { commands } from '../src/commands.js';
@@ -291,4 +292,27 @@ test('URL案内は許可されたサービスに追従し、手動のボタン�
   assert.ok(urlMethodLabel(defaults).length<=80);
   const empty=resolveConfig(config,{content:{providers:[]}});
   assert.ok(!customIds(panel(empty).toJSON()).includes('post:url'));
+});
+
+test('投票カードは投票中は終了ボタンの横に、終了後は状態の横にヘルプ・詳細を置く', () => {
+  const poll = { question: 'お題', options: ['A', 'B'], showResults: true, endsAt: null, ended: false };
+  const active = JSON.stringify(pollView(poll, { counts: [1, 0], voters: 1 }, 'poll-1').toJSON());
+  assert.ok(active.includes('"pollend:poll-1"') && active.includes('"pollhelp"'));
+  assert.ok(active.includes('ヘルプ・詳細'));
+  const ended = JSON.stringify(pollView({ ...poll, ended: true }, { counts: [1, 0], voters: 1 }, 'poll-1').toJSON());
+  assert.ok(!ended.includes('"pollend:poll-1"'));
+  assert.ok(ended.includes('"pollhelp"'));
+  assert.ok(ended.includes('終了した投票'));
+});
+
+test('投票のヘルプはサーバー固有ルール・ルールURL・保存期間を表示する', () => {
+  const config = structuredClone(defaults);
+  config.policy.rules = '投票は1日1回まで';
+  config.policy.rulesUrl = 'https://example.com/rules';
+  const view = JSON.stringify(pollHelp(config).toJSON());
+  assert.ok(view.includes('投票は1日1回まで'));
+  assert.ok(view.includes('https://example.com/rules'));
+  assert.ok(view.includes('実ユーザーIDは保存しません'));
+  assert.ok(view.includes('作成から60日・終了後7日'));
+  assert.ok(view.includes('票を変更'));
 });

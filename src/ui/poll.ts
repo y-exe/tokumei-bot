@@ -2,6 +2,7 @@ import { ButtonBuilder, ButtonStyle, ContainerBuilder, SectionBuilder, Separator
 import { button, card, colors, legalLinks, row, text } from './components.js';
 import { uiEmoji, type EmojiKey } from './emojis.js';
 import { UserError } from '../domain/errors.js';
+import type { Config } from '../domain/config.js';
 import type { PollRow } from '../infra/store.js';
 
 export const pollMaxOptions = 5;
@@ -127,11 +128,41 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
     if (index < poll.options.length - 1) container.addSeparatorComponents(divider());
   }
   container.addSeparatorComponents(new SeparatorBuilder());
-  if (poll.ended) container.addTextDisplayComponents(text(pollFooterText(poll, tally, total)));
-  else container.addSectionComponents(pollFooterSection(pollId, poll, tally, total));
-  if (!poll.ended) container.addActionRowComponents(row(button(`pollend:${pollId}`, '投票を終了(投票開始者のみ)', ButtonStyle.Danger)));
+  if (poll.ended) {
+    // 終了済みは操作ボタンが無いので、終了状態の横にヘルプ・詳細を置く
+    container.addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(text(pollFooterText(poll, tally, total)))
+      .setButtonAccessory(button('pollhelp', pollHelpLabel, ButtonStyle.Secondary)));
+  } else {
+    container.addSectionComponents(pollFooterSection(pollId, poll, tally, total));
+    container.addActionRowComponents(row(
+      button(`pollend:${pollId}`, '投票を終了(投票開始者のみ)', ButtonStyle.Danger),
+      button('pollhelp', pollHelpLabel, ButtonStyle.Secondary),
+    ));
+  }
   container.addTextDisplayComponents(text(`-# ${legalLinks}`));
   return container;
+}
+
+// 案内の「ヘルプ・詳細」と同じラベル (server設定のpanel.helpLabel既定値と揃えている)
+export const pollHelpLabel = 'ヘルプ・詳細';
+
+// 投票の「ヘルプ・詳細」: 案内のヘルプと同じ構成で、内容は匿名投票用にカスタマイズ
+export function pollHelp(config: Config): ContainerBuilder {
+  const result = card('投票のルール・使い方', config.policy.rules || 'サーバーのルールに従ってご利用ください。', colors.info);
+  result.addSeparatorComponents(new SeparatorBuilder());
+  result.addTextDisplayComponents(text(`### ${uiEmoji.check} 投票の方法
+選択肢の**「投票する」**を押して投票します。1人1票で、別の選択肢を押すと票を変更、**「投票を取り消す」**で取り消せます。
+開始者は**「投票を終了」**で締め切れます。自動終了が設定されているときは、その時刻に結果が開票されます。`));
+  result.addSeparatorComponents(new SeparatorBuilder());
+  result.addTextDisplayComponents(text(`### ${uiEmoji.count} 結果の表示
+ゲージと票数はリアルタイムで更新されます。開始者が**票数を非表示**にした投票では、投票人数だけが表示され、票数は終了後に開票されます。`));
+  result.addSeparatorComponents(new SeparatorBuilder());
+  result.addTextDisplayComponents(text(`### ${uiEmoji.info} 匿名性と保存
+**開始した人も投票した人も、名前が表示されることはありません。**
+投票の記録は本人確認用の匿名キーのみで、実ユーザーIDは保存しません。投票データは**作成から60日・終了後7日**でBotのDBから削除されます。`));
+  if (config.policy.rulesUrl) result.addActionRowComponents(row(new ButtonBuilder().setLabel('サーバールールを開く').setStyle(ButtonStyle.Link).setURL(config.policy.rulesUrl)));
+  return result;
 }
 
 // 投票時の本人向け確認 (ephemeral)。票の変更はタイトルを変える
