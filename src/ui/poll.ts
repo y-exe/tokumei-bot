@@ -126,8 +126,8 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   return container;
 }
 
-// 投票時の本人向け確認 (ephemeral)
-export function pollVotedView(poll: PollData, choices: number[]): ContainerBuilder {
+// 投票時の本人向け確認 (ephemeral)。票の変更はタイトルを変える
+export function pollVotedView(poll: PollData, choices: number[], changed = false): ContainerBuilder {
   const picked = choices.map(index => `${pollOptionLetters[index] ?? '?'} ${poll.options[index]}`).join('\n');
-  return card('投票しました', `${picked}\n-# 投票は匿名で記録されます。選択肢の「投票する」で変更、取り消すボタンで取り消せます。`, colors.success);
+  return card(changed ? '票を変更しました' : '投票しました', `${picked}\n-# 投票は匿名で記録されます。選択肢の「投票する」で変更、取り消すボタンで取り消せます。`, colors.success);
 }

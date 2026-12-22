@@ -623,16 +623,29 @@ export class Store {
   async poll(id: string): Promise<PollRow | null> {
     return this.pollRow((await this.pool.query('SELECT * FROM v2_polls WHERE id=$1', [id])).rows[0]);
   }
-  // 終了済みの投票・範囲外の選択肢は受け付けない (チェックと書き込みの間の終了にも対応)
-  async castPollVote(id: string, userKey: string, optionIndex: number): Promise<boolean> {
-    return ((await this.pool.query(`INSERT INTO v2_poll_votes(poll_id,user_key,option_index)
-      SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL AND $3>=0 AND $3<jsonb_array_length(options))
-      ON CONFLICT(poll_id,user_key) DO UPDATE SET option_index=EXCLUDED.option_index,updated_at=now()`,
-      [id, userKey, optionIndex])).rowCount ?? 0) > 0;
+  // 終了済みの投票・範囲外の選択肢・期限切れ (未終了でも) は受け付けない (チェックと書き込みの間の終了にも対応)
+  // 戻り値: cast=新規投票 / changed=票の変更 / same=同じ選択肢の押し直し / rejected=受け付けず
+  async castPollVote(id: string, userKey: string, optionIndex: number): Promise<'cast' | 'changed' | 'same' | 'rejected'> {
+    const rows = (await this.pool.query(`WITH eligible AS (
+        SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL AND (ends_at IS NULL OR ends_at>now())
+          AND $3>=0 AND $3<jsonb_array_length(options)
+      ), previous AS (
+        SELECT option_index FROM v2_poll_votes WHERE poll_id=$1 AND user_key=$2
+      ), upsert AS (
+        INSERT INTO v2_poll_votes(poll_id,user_key,option_index)
+        SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM eligible)
+        ON CONFLICT(poll_id,user_key) DO UPDATE SET option_index=EXCLUDED.option_index,updated_at=now()
+      )
+      SELECT CASE
+        WHEN NOT EXISTS(SELECT 1 FROM eligible) THEN 'rejected'
+        WHEN EXISTS(SELECT 1 FROM previous) AND (SELECT option_index FROM previous)=$3 THEN 'same'
+        WHEN EXISTS(SELECT 1 FROM previous) THEN 'changed'
+        ELSE 'cast' END AS result`, [id, userKey, optionIndex])).rows;
+    return (rows[0] as { result: 'cast' | 'changed' | 'same' | 'rejected' } | undefined)?.result ?? 'rejected';
   }
   async cancelPollVote(id: string, userKey: string): Promise<boolean> {
     return ((await this.pool.query(`DELETE FROM v2_poll_votes v WHERE v.poll_id=$1 AND v.user_key=$2
-      AND EXISTS(SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL)`, [id, userKey])).rowCount ?? 0) > 0;
+      AND EXISTS(SELECT 1 FROM v2_polls p WHERE p.id=$1 AND p.ended_at IS NULL AND (p.ends_at IS NULL OR p.ends_at>now()))`, [id, userKey])).rowCount ?? 0) > 0;
   }
   async pollTally(id: string, optionCount: number): Promise<{ counts: number[]; voters: number }> {
     const rows = (await this.pool.query('SELECT option_index, count(*)::int AS votes FROM v2_poll_votes WHERE poll_id=$1 GROUP BY option_index', [id])).rows as { option_index: number; votes: number }[];

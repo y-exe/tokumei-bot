@@ -655,7 +655,7 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   store.identityKey = (_scope: string, id: string) => `key-${id}`;
   store.createPoll = async (input: unknown) => { created.push(input); };
   store.poll = async (id: string) => id === 'poll-1' ? { id, guild_id: 'g', channel_id: 'c', message_id: 'm-poll', question: 'あなたは...？', options: ['社会人', '学生'], creator_key: 'key-alice', show_results: true, ends_at: null, ended_at: null, created_at: new Date() } : null;
-  store.castPollVote = async () => true;
+  store.castPollVote = async () => 'cast';
   store.cancelPollVote = async () => true;
   store.pollTally = async () => ({ counts: [1, 0], voters: 1 });
   store.endPoll = async () => true;
@@ -723,7 +723,7 @@ test('投票ボタンが殺到しても投票メッセージの再描画は1回�
   const store = bot.store as unknown as Record<string, unknown>;
   store.identityKey = (_scope: string, id: string) => `key-${id}`;
   store.poll = async (id: string) => id === 'poll-1' ? { id, guild_id: 'g', channel_id: 'c', message_id: 'm-poll', question: 'お題', options: ['A', 'B'], creator_key: 'key-alice', show_results: true, ends_at: null, ended_at: null, created_at: new Date() } : null;
-  store.castPollVote = async () => true;
+  store.castPollVote = async () => 'cast';
   store.pollTally = async () => ({ counts: [3, 0], voters: 3 });
   (bot as unknown as { pollRefreshDelay: number }).pollRefreshDelay = 30;
   bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, messages: { edit: async () => { edited++; } } }) } as never;

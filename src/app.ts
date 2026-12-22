@@ -203,20 +203,39 @@ export class App {
     if (poll.ended_at) {
       // 終了済みなら表示を結果に切り替えてから案内する (自動終了直後の取り残し対策)
       this.schedulePollRefresh(id);
-      throw new UserError('この投票は終了しています。');
+      await this.respond(interaction, [card('この投票は終了しています', '結果は投票メッセージに表示されています。', colors.info)]);
+      return;
+    }
+    if (poll.ends_at && poll.ends_at.getTime() <= Date.now()) {
+      // 期限は過ぎたが終了処理がまだ (再起動直後・掃除前) → この場で確定させて結果を描く
+      await this.store.endPoll(id);
+      await this.pollRefresh(id);
+      this.schedulePollRefresh(id); // 保険: 直前の編集がレート待ちで滞留しても最終状態を再送する
+      await this.respond(interaction, [card('この投票は終了しています', '自動終了時刻を過ぎたため結果を表示しました。', colors.info)]);
+      return;
     }
     if (kind === 'pollcancel') {
       const removed = await this.store.cancelPollVote(id, userKey);
       if (removed) this.schedulePollRefresh(id); // 再描画は殺到時にも1回にまとめる
-      // 取り消す票がなければ「投票していませんでした」の通常案内 (終了済みは上で弾いている)
-      await this.respond(interaction, [card(removed ? '投票を取り消しました' : '投票していませんでした', '選択肢の「投票する」で投票できます。', colors.success)]);
+      // 取り消す票がなければそのまま案内 (終了済み・期限切れは上で弾いている)
+      await this.respond(interaction, [card(removed ? '投票を取り消しました' : '投票していませんでした', removed ? '選択肢の「投票する」で投票できます。' : 'この投票での投票記録はありません。', removed ? colors.success : colors.info)]);
       return;
     }
     const index = Number(interaction.customId.split(':')[2]);
     if (!Number.isInteger(index) || index < 0 || index >= poll.options.length) throw new UserError('選択肢を確認してください。');
-    if (!await this.store.castPollVote(id, userKey, index)) throw new UserError('この投票は終了しています。');
+    const result = await this.store.castPollVote(id, userKey, index);
+    if (result === 'rejected') {
+      // チェックと書き込みの間に終了したレアケース。表示も結果に寄せておく
+      this.schedulePollRefresh(id);
+      throw new UserError('この投票は終了しています。');
+    }
+    if (result === 'same') {
+      // 同じ選択肢の押し直しは変更ではなく確認として扱う
+      await this.respond(interaction, [card('投票済みです', 'この選択肢にはすでに投票しています。\n-# 票を変えるときは別の選択肢の「投票する」、取り消すときは「投票を取り消す」を押してください。', colors.info)]);
+      return;
+    }
     this.schedulePollRefresh(id);
-    await this.respond(interaction, [pollVotedView(pollData(poll), [index])]);
+    await this.respond(interaction, [pollVotedView(pollData(poll), [index], result === 'changed')]);
   }
   // 投票メッセージの編集を間引く: 先頭は即時、以降はinterval間隔で1回にまとめる (Discordの編集レート約5回/5秒に対し最大約1回/1.5秒)
   private pollRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();

@@ -351,9 +351,11 @@ test('投票は票の変更・取消・終了・期限切れ検出・保持期�
   assert.equal(poll!.options.length,3);
   assert.equal(poll!.ended_at,null);
   assert.equal(await store.poll('poll-none'),null);
-  await store.castPollVote('poll-a','alice',0);
-  await store.castPollVote('poll-a','bob',1);
-  await store.castPollVote('poll-a','alice',2); // 変更は上書き
+  assert.equal(await store.castPollVote('poll-a','alice',0),'cast');
+  assert.equal(await store.castPollVote('poll-a','bob',1),'cast');
+  assert.equal(await store.castPollVote('poll-a','alice',0),'same'); // 同じ選択肢の押し直しは票を増やさない
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[1,1,0],voters:2});
+  assert.equal(await store.castPollVote('poll-a','alice',2),'changed'); // 変更は上書き
   assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,1],voters:2});
   assert.equal(await store.cancelPollVote('poll-a','alice'),true);
   assert.equal(await store.cancelPollVote('poll-a','alice'),false);
@@ -361,10 +363,12 @@ test('投票は票の変更・取消・終了・期限切れ検出・保持期�
   assert.equal(await store.endPoll('poll-a'),true);
   assert.equal(await store.endPoll('poll-a'),false);
   assert.notEqual((await store.poll('poll-a'))!.ended_at,null);
-  assert.equal(await store.castPollVote('poll-a','bob',0),false); // 終了済みは受け付けない
+  assert.equal(await store.castPollVote('poll-a','bob',0),'rejected'); // 終了済みは受け付けない
   await store.createPoll({ id:'poll-b', guildId:g, channelId:c, messageId:'m-poll-b', creatorKey:'creator', question:'次は？', options:['A','B'], showResults:false, endsAt:new Date(Date.now()-1000) });
-  assert.equal(await store.castPollVote('poll-b','bob',99),false); // 範囲外も受け付けない
-  assert.equal(await store.castPollVote('poll-b','bob',1),true); // 進行中の範囲内は受け付ける
+  assert.equal(await store.castPollVote('poll-b','bob',99),'rejected'); // 範囲外も受け付けない
+  assert.equal(await store.castPollVote('poll-b','bob',1),'rejected'); // 期限切れ (未終了でも) は受け付けない
+  await store.createPoll({ id:'poll-c', guildId:g, channelId:c, messageId:'m-poll-c', creatorKey:'creator', question:'進行中', options:['A','B'], showResults:false, endsAt:null });
+  assert.equal(await store.castPollVote('poll-c','bob',1),'cast'); // 進行中の範囲内は受け付ける
   const expired = await store.expiredPolls();
   assert.equal(expired.some(item=>item.id==='poll-b'),true);
   assert.equal(expired.some(item=>item.id==='poll-a'),false);
