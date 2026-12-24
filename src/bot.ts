@@ -89,7 +89,6 @@ const cleanup = setInterval(() => {
   app.editors.sweep(); app.previews.sweep(); app.textRecoveries.sweep(); app.posting.sweep();
   if (primary) {
     void store.cleanup().catch(() => console.error('保存期限の削除処理に失敗しました。'));
-    void app.endExpiredPolls().catch(() => console.error('投票の自動終了処理に失敗しました。'));
     void refreshBotAdmins().catch(() => console.error('Bot運営者IDの更新に失敗しました。有効期限後は運営者権限を停止します。'));
     void Promise.all([...new Set([process.env.WATCHER_PUSH_URL,process.env.WATCHER_IMAGE_PUSH_URL])]
       .map(url=>heartbeat(url,client.isReady()))).catch(() => console.error('監視への応答に失敗しました。'));
@@ -97,6 +96,11 @@ const cleanup = setInterval(() => {
   void app.retryReportNotices().catch(() => console.error('未通知の通報を確認できませんでした。'));
 }, 60_000);
 cleanup.unref();
+// 投票の自動終了は終了時刻の直後に流したいので、クリーンアップとは別に短い間隔で確認する
+const pollEnd = setInterval(() => {
+  if (primary) void app.endExpiredPolls().catch(() => console.error('投票の自動終了処理に失敗しました。'));
+}, 5_000);
+pollEnd.unref();
 let stopping: Promise<void> | undefined;
 export function shutdown(): Promise<void> {
   return stopping ??= (async () => { clearInterval(cleanup); health?.close(); lookup?.close(); client.destroy(); await store.close(); })();
