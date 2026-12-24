@@ -7,7 +7,7 @@ import { ZodError } from 'zod';
 import { isBotAdmin } from './domain/permissions.js';
 import { isPostingChannel, type PostingChannel } from './domain/channels.js';
 import { randomUUID } from 'node:crypto';
-import { parsePollDuration, parseVoteText, pollData, pollHelp, pollView, pollVotedView } from './ui/poll.js';
+import { parsePollDuration, parseVoteText, pollData, pollHelp, pollEndResultView, pollView, pollVotedView } from './ui/poll.js';
 import type { PollRow } from './infra/store.js';
 import { defaults, defaultPanelDescription, isDefaultPanelDescription, exportTemplate, importTemplate, resolveConfig, parseRetention, allowsDirectPosts, type Config, type Overrides } from './domain/config.js';
 import { UserError, MediaSafetyError, BlockedWordError, FloodControlError, errorMessage } from './domain/errors.js';
@@ -208,6 +208,7 @@ export class App {
       }
       await this.pollRefresh(id); // 開票は即時・確実に流す
       this.schedulePollRefresh(id); // 保険: 直前の編集がレート待ちで滞留しても最終状態を再送する
+      await this.announcePollEnd(id); // 終了のお知らせを元の投票への返信として流す
       await this.respond(interaction, [card('投票を終了しました', '結果は投票メッセージに表示されています。', colors.success)]);
       return;
     }
@@ -222,6 +223,7 @@ export class App {
       await this.store.endPoll(id);
       await this.pollRefresh(id);
       this.schedulePollRefresh(id); // 保険: 直前の編集がレート待ちで滞留しても最終状態を再送する
+      await this.announcePollEnd(id);
       await this.respond(interaction, [card('この投票は終了しています', '自動終了時刻を過ぎたため結果を表示しました。', colors.info)]);
       return;
     }
@@ -275,11 +277,29 @@ export class App {
     await channel.messages.edit(poll.message_id, payload([pollView(pollData(poll), tally, id)], false))
       .catch(error => console.error('投票メッセージの更新に失敗しました', { poll: id, error: error instanceof Error ? error.message : error }));
   }
+  // 投票終了のお知らせ: 元の投票への返信で開始者メンションの一文を流し、続けて最も票の入った選択肢をV2で投稿する
+  private async announcePollEnd(id: string): Promise<void> {
+    const poll = await this.store.poll(id);
+    if (!poll) return;
+    const tally = await this.store.pollTally(id, poll.options.length);
+    const channel = await this.pollChannel(poll.guild_id, poll.channel_id).catch(() => null);
+    if (!channel) { console.error('投票終了のお知らせの投稿先を取得できませんでした', { poll: id }); return; }
+    const creator = /^\d{15,21}$/.test(poll.creator_key) ? poll.creator_key : undefined;
+    try {
+      await channel.send({ content: `${creator ? `<@${creator}>の` : ''}投票「${poll.question}」が終了しました。`,
+        reply: { messageReference: poll.message_id }, allowedMentions: { parse: [] } }); // メンションは表示のみで通知しない
+      const result = pollEndResultView(pollData(poll), tally, `https://discord.com/channels/${poll.guild_id}/${poll.channel_id}/${poll.message_id}`);
+      if (result) await channel.send(payload([result], false));
+    } catch (error) {
+      console.error('投票終了のお知らせを投稿できませんでした', { poll: id, error: error instanceof Error ? error.message : error });
+    }
+  }
   async endExpiredPolls(): Promise<void> {
     for (const poll of await this.store.expiredPolls()) {
       try {
         if (!await this.store.endPoll(poll.id)) continue;
         await this.pollRefresh(poll.id);
+        await this.announcePollEnd(poll.id);
       } catch { console.error('期限切れ投票の終了処理に失敗しました', { poll: poll.id }); }
     }
   }

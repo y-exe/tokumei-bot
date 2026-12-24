@@ -144,6 +144,15 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   return container;
 }
 
+// 終了のお知らせの結果部分: 一番票の入った選択肢だけを「投票を見る」ボタン付きで表示 (0票なら何も出さない)
+export function pollEndResultView(poll: PollData, tally: PollTally, url: string): ContainerBuilder | null {
+  if (tally.voters <= 0) return null;
+  const top = tally.counts.reduce((best, count, index) => count > tally.counts[best]! ? index : best, 0);
+  return new ContainerBuilder().addSectionComponents(new SectionBuilder()
+    .addTextDisplayComponents(text(pollOptionText(poll, tally, tally.voters, top)))
+    .setButtonAccessory(new ButtonBuilder().setLabel('投票を見る').setStyle(ButtonStyle.Link).setURL(url)));
+}
+
 // 案内の「ヘルプ・詳細」と同じラベル (server設定のpanel.helpLabel既定値と揃えている)
 export const pollHelpLabel = 'ヘルプ・詳細';
 

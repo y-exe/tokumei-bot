@@ -4,7 +4,7 @@ import { MessageFlags, ComponentType } from 'discord.js';
 import { defaults, defaultPanelDescription, resolveConfig, urlMethodLabel, parseRetention, retentionLabel, importTemplate, exportTemplate } from '../src/domain/config.js';
 import { panel, panelPayload, payload, help, legalLinks } from '../src/ui/components.js';
 import { postModal } from '../src/ui/modals.js';
-import { pollHelp, pollView } from '../src/ui/poll.js';
+import { pollEndResultView, pollHelp, pollView } from '../src/ui/poll.js';
 import { editorView, editorModal, managementView, otherView, setupView, reuseSetupView, backupsView, buttonSettingsView, resetConfirmationView, type EditorSession } from '../src/ui/editor.js';
 import { postCard, previewView } from '../src/ui/post.js';
 import { commands } from '../src/commands.js';
@@ -303,6 +303,16 @@ test('投票カードは投票中は終了ボタンの横に、終了後は状�
   assert.ok(!ended.includes('"pollend:poll-1"'));
   assert.ok(ended.includes('"pollhelp"'));
   assert.ok(ended.includes('終了した投票'));
+});
+
+test('pollEndResultViewは最多票の選択肢だけを投票を見るボタン付きで返す', () => {
+  const poll = { question: 'あああ', options: ['する', 'しない'], showResults: false, endsAt: null, ended: true };
+  const view = JSON.stringify(pollEndResultView(poll, { counts: [2, 1], voters: 3 }, 'https://discord.com/channels/g/c/m')!.toJSON());
+  assert.ok(view.includes('67%') && view.includes('2票')); // 最多票の選択肢
+  assert.ok(!view.includes('しない')); // 落ちた選択肢は出さない
+  assert.ok(view.includes('投票を見る') && view.includes('https://discord.com/channels/g/c/m')); // リンクボタン
+  assert.ok(!view.includes('"custom_id"')); // 操作ボタンは置かない
+  assert.equal(pollEndResultView(poll, { counts: [0, 0], voters: 0 }, 'https://discord.com/channels/g/c/m'), null); // 0票は結果を出さない
 });
 
 test('投票のヘルプはサーバー固有ルール・ルールURL・保存期間を表示する', () => {
