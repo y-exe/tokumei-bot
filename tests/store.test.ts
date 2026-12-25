@@ -344,7 +344,7 @@ test('離脱サーバーのデータは保留期間後に消え、再参加で�
 
 test('投票は票の変更・取消・終了・期限切れ検出・保持期限を正しく処理する', async () => {
   const g='100000000000000091', c='200000000000000091';
-  await store.createPoll({ id:'poll-a', guildId:g, channelId:c, messageId:'m-poll-a', creatorKey:'creator', question:'あなたは...？', options:['社会人','学生','不登校又はニート'], showResults:true, endsAt:null });
+  await store.createPoll({ id:'poll-a', guildId:g, channelId:c, messageId:'m-poll-a', creatorKey:'creator', question:'あなたは...？', options:['社会人','学生','不登校又はニート'], showResults:true, multiple:false, endsAt:null });
   const poll = await store.poll('poll-a');
   assert.ok(poll);
   assert.equal(poll!.question,'あなたは...？');
@@ -354,20 +354,20 @@ test('投票は票の変更・取消・終了・期限切れ検出・保持期�
   assert.equal(await store.castPollVote('poll-a','alice',0),'cast');
   assert.equal(await store.castPollVote('poll-a','bob',1),'cast');
   assert.equal(await store.castPollVote('poll-a','alice',0),'same'); // 同じ選択肢の押し直しは票を増やさない
-  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[1,1,0],voters:2});
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[1,1,0],voters:2,votes:2});
   assert.equal(await store.castPollVote('poll-a','alice',2),'changed'); // 変更は上書き
-  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,1],voters:2});
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,1],voters:2,votes:2});
   assert.equal(await store.cancelPollVote('poll-a','alice'),true);
   assert.equal(await store.cancelPollVote('poll-a','alice'),false);
-  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,0],voters:1});
+  assert.deepEqual(await store.pollTally('poll-a',3),{counts:[0,1,0],voters:1,votes:1});
   assert.equal(await store.endPoll('poll-a'),true);
   assert.equal(await store.endPoll('poll-a'),false);
   assert.notEqual((await store.poll('poll-a'))!.ended_at,null);
   assert.equal(await store.castPollVote('poll-a','bob',0),'rejected'); // 終了済みは受け付けない
-  await store.createPoll({ id:'poll-b', guildId:g, channelId:c, messageId:'m-poll-b', creatorKey:'creator', question:'次は？', options:['A','B'], showResults:false, endsAt:new Date(Date.now()-1000) });
+  await store.createPoll({ id:'poll-b', guildId:g, channelId:c, messageId:'m-poll-b', creatorKey:'creator', question:'次は？', options:['A','B'], showResults:false, multiple:false, endsAt:new Date(Date.now()-1000) });
   assert.equal(await store.castPollVote('poll-b','bob',99),'rejected'); // 範囲外も受け付けない
   assert.equal(await store.castPollVote('poll-b','bob',1),'rejected'); // 期限切れ (未終了でも) は受け付けない
-  await store.createPoll({ id:'poll-c', guildId:g, channelId:c, messageId:'m-poll-c', creatorKey:'creator', question:'進行中', options:['A','B'], showResults:false, endsAt:null });
+  await store.createPoll({ id:'poll-c', guildId:g, channelId:c, messageId:'m-poll-c', creatorKey:'creator', question:'進行中', options:['A','B'], showResults:false, multiple:false, endsAt:null });
   assert.equal(await store.castPollVote('poll-c','bob',1),'cast'); // 進行中の範囲内は受け付ける
   const expired = await store.expiredPolls();
   assert.equal(expired.some(item=>item.id==='poll-b'),true);
@@ -377,5 +377,20 @@ test('投票は票の変更・取消・終了・期限切れ検出・保持期�
   assert.equal(await store.poll('poll-a'),null); // 終了から7日で削除
   assert.notEqual(await store.poll('poll-b'),null); // 未終了は作成から60日まで保持
 });
+
+test('複数選択を許可した投票では1人が複数の選択肢に投票でき、再押下で票を外せる', async () => {
+  const g='100000000000000082', c='200000000000000082';
+  await store.createPoll({ id:'poll-multi', guildId:g, channelId:c, messageId:'m-multi', creatorKey:actor, question:'複数', options:['A','B','C'], showResults:true, multiple:true, endsAt:null });
+  assert.equal(await store.castPollVote('poll-multi','alice',0,true),'cast');
+  assert.equal(await store.castPollVote('poll-multi','alice',1,true),'cast'); // 別選択肢にも投票できる
+  assert.equal(await store.castPollVote('poll-multi','bob',1,true),'cast');
+  assert.deepEqual(await store.pollTally('poll-multi',3),{counts:[1,2,0],voters:2,votes:3});
+  assert.equal(await store.castPollVote('poll-multi','alice',1,true),'removed'); // 再押下でトグル
+  assert.deepEqual(await store.pollTally('poll-multi',3),{counts:[1,1,0],voters:2,votes:2});
+  assert.equal(await store.castPollVote('poll-multi','alice',1,true),'cast'); // 外した後はまた入れられる
+  assert.equal(await store.cancelPollVote('poll-multi','alice'),true); // 取り消しは全選択肢分
+  assert.deepEqual(await store.pollTally('poll-multi',3),{counts:[0,1,0],voters:1,votes:1});
+});
+
 
 

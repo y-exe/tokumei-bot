@@ -7,7 +7,7 @@ import { ZodError } from 'zod';
 import { isBotAdmin } from './domain/permissions.js';
 import { isPostingChannel, type PostingChannel } from './domain/channels.js';
 import { randomUUID } from 'node:crypto';
-import { parsePollDuration, parseVoteText, pollData, pollHelp, pollEndResultView, pollView, pollVotedView } from './ui/poll.js';
+import { parsePollDuration, parseVoteText, pollData, pollHelp, pollEndResultView, pollOptionMark, pollView, pollVotedView } from './ui/poll.js';
 import type { PollRow } from './infra/store.js';
 import { defaults, defaultPanelDescription, isDefaultPanelDescription, exportTemplate, importTemplate, resolveConfig, parseRetention, allowsDirectPosts, type Config, type Overrides } from './domain/config.js';
 import { UserError, MediaSafetyError, BlockedWordError, FloodControlError, errorMessage } from './domain/errors.js';
@@ -104,7 +104,7 @@ export class App {
 
   // /vote と !vote の両方から使う投票作成のコア
   // sendを指定するとその手段で投票カードを投稿する (/voteは元応答にして標準の「/voteを使用」表示を付ける)
-  private async publishPoll(guildId: string, channelId: string, actorId: string, input: { question: string; options: string[]; showResults: boolean; endsAt: Date | null }, send?: (components: Parameters<typeof payload>[0]) => Promise<{ id: string; delete: () => Promise<unknown> }>): Promise<{ id: string; messageId: string }> {
+  private async publishPoll(guildId: string, channelId: string, actorId: string, input: { question: string; options: string[]; showResults: boolean; multiple: boolean; endsAt: Date | null }, send?: (components: Parameters<typeof payload>[0]) => Promise<{ id: string; delete: () => Promise<unknown> }>): Promise<{ id: string; messageId: string }> {
     // 投票は匿名投稿の設定に依存せず、実行者が送信できるチャンネルならどこでも作れる
     const settings = await this.store.settings(guildId, channelId, true);
     const question = input.question.trim();
@@ -115,17 +115,17 @@ export class App {
     validateText(question, settings.config, 100);
     for (const option of options) validateText(option, settings.config, 40);
     const id = randomUUID();
-    const poll = { question, options, showResults: input.showResults, endsAt: input.endsAt?.getTime() ?? null, ended: false };
+    const poll = { question, options, showResults: input.showResults, multiple: input.multiple, endsAt: input.endsAt?.getTime() ?? null, ended: false };
     const channel = await this.pollChannel(guildId, channelId);
     const botPermissions = this.client.user ? channel.permissionsFor?.(this.client.user.id) : null;
     if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
-    const components = [pollView(poll, { counts: options.map(() => 0), voters: 0 }, id)];
+    const components = [pollView(poll, { counts: options.map(() => 0), voters: 0, votes: 0 }, id)];
     const message = send ? await send(components) : await channel.send(payload(components, false));
     try {
       await this.store.createPoll({
         id, guildId, channelId, messageId: message.id,
         creatorKey: actorId, // 作成者はHMAC化せずユーザーIDのまま保存する (終了操作の確認用)
-        question, options, showResults: input.showResults, endsAt: input.endsAt,
+        question, options, showResults: input.showResults, multiple: input.multiple, endsAt: input.endsAt,
       });
     } catch (error) { await message.delete().catch(() => undefined); throw error; }
     return { id, messageId: message.id };
@@ -145,10 +145,11 @@ export class App {
         .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')
         .filter(value => value.length > 0);
       const showResults = interaction.options.getBoolean('results', true);
+      const multiple = interaction.options.getBoolean('multiple') ?? false;
       const duration = interaction.options.getString('duration')?.trim();
       const endsAt = duration ? parsePollDuration(duration) : null;
-      const created = await this.publishPoll(guildId, channelId, interaction.user.id, { question, options, showResults, endsAt }, components => interaction.editReply(payload(components, false)));
-      const notice = card('投票を作成しました', `投票した人の名前は記録されません。開始者は「あなたが/voteを使用」として表示されます。\n[投票を開く](https://discord.com/channels/${guildId}/${channelId}/${created.messageId})\n-# あなただけが「投票を終了」で終了できます。${endsAt ? `自動終了: <t:${Math.floor(endsAt.getTime() / 1000)}:f>` : '自動終了の設定はありません。'}\n-# 合計投票数はリアルタイム表示。個別の票数は${showResults ? '投票中から表示します' : '終了後に表示します'}。`, colors.success);
+      const created = await this.publishPoll(guildId, channelId, interaction.user.id, { question, options, showResults, multiple, endsAt }, components => interaction.editReply(payload(components, false)));
+      const notice = card('投票を作成しました', `投票した人の名前は記録されません。開始者は「あなたが/voteを使用」として表示されます。\n[投票を開く](https://discord.com/channels/${guildId}/${channelId}/${created.messageId})\n-# あなただけが「投票を終了」で終了できます。${endsAt ? `自動終了: <t:${Math.floor(endsAt.getTime() / 1000)}:f>` : '自動終了の設定はありません。'}\n-# 合計投票数はリアルタイム表示。個別の票数は${showResults ? '投票中から表示します' : '終了後に表示します'}。${multiple ? '\n-# 複数選択: 1人が複数の選択肢に投票できます。同じ選択肢をもう一度押すとその票だけ外れます。' : ''}`, colors.success);
       await interaction.followUp(payload([notice]));
     } catch (error) {
       const detail = error instanceof UserError ? error.message : '投票を作成できませんでした。';
@@ -172,7 +173,7 @@ export class App {
           || member?.roles.cache.some(role => settings.config.moderation.managerRoles.includes(role.id));
         if (!managed) return;
       }
-      if (content === '!vote') throw new UserError('使い方: `!vote 投票名 q1:選択肢1 q2:選択肢2`\n`r:` は票数表示 (true/false、省略でon)、`d:` は自動終了時間 (例: 30m、12h、3d)。');
+      if (content === '!vote') throw new UserError('使い方: `!vote 投票名 q1:選択肢1 q2:選択肢2`\n`r:` は票数表示、`m:` は複数選択許可 (いずれもtrue/false、省略でoff)、`d:` は自動終了時間 (例: 30m、12h、3d)。');
       const cooldownKey = `${message.guildId}:${message.author.id}`;
       const now = Date.now();
       for (const [key, at] of this.voteCooldowns) if (at <= now - 10_000) this.voteCooldowns.delete(key);
@@ -236,7 +237,7 @@ export class App {
     }
     const index = Number(interaction.customId.split(':')[2]);
     if (!Number.isInteger(index) || index < 0 || index >= poll.options.length) throw new UserError('選択肢を確認してください。');
-    const result = await this.store.castPollVote(id, userKey, index);
+    const result = await this.store.castPollVote(id, userKey, index, poll.multiple);
     if (result === 'rejected') {
       // チェックと書き込みの間に終了したレアケース。表示も結果に寄せておく
       this.schedulePollRefresh(id);
@@ -248,6 +249,12 @@ export class App {
       return;
     }
     this.schedulePollRefresh(id);
+    if (result === 'removed') {
+      // 複数選択のトグル: その選択肢の票だけ外れた
+      await this.respond(interaction, [card('票を外しました', `${pollOptionMark(index)} ${poll.options[index]}
+-# 他の選択肢の「投票する」で再度投票できます。`, colors.success)]);
+      return;
+    }
     await this.respond(interaction, [pollVotedView(pollData(poll), [index], result === 'changed')]);
   }
   // 投票メッセージの編集を間引く: 先頭は即時、以降はinterval間隔で1回にまとめる (Discordの編集レート約5回/5秒に対し最大約1回/1.5秒)

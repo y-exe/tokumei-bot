@@ -26,19 +26,23 @@ export interface PollData {
   options: string[];
   // 投票中に票数を表示するか (終了後は常に表示)
   showResults: boolean;
+  // 1人が複数の選択肢に投票できるか
+  multiple: boolean;
   endsAt: number | null;
   ended: boolean;
 }
 export interface PollTally {
   // 選択肢ごとの票数
   counts: number[];
-  // 投票した人数
+  // 投票した人数 (重複なし)
   voters: number;
+  // 総票数 (複数選択ではvotersを超える)
+  votes: number;
 }
 
 // DB行から表示用データへ
 export function pollData(row: PollRow): PollData {
-  return { question: row.question, options: row.options, showResults: row.show_results, endsAt: row.ends_at ? row.ends_at.getTime() : null, ended: row.ended_at !== null };
+  return { question: row.question, options: row.options, showResults: row.show_results, multiple: row.multiple, endsAt: row.ends_at ? row.ends_at.getTime() : null, ended: row.ended_at !== null };
 }
 
 // 自動終了時間の解釈: 30 (=分) / 90m / 12h / 3d
@@ -63,13 +67,13 @@ export function pollOptionText(poll: PollData, tally: PollTally, total: number, 
   return `${mark} **${label}**\n-# ${gauge(ratio, segments)} **${Math.round(ratio * 100)}%** ・ ${count}票`;
 }
 
-// !vote のテキスト引数を解釈する: 「投票名 q1:選択肢 q2:選択肢 r:on/off d:30m」
+// !vote のテキスト引数を解釈する: 「投票名 q1:選択肢 q2:選択肢 r:on/off m:on/off d:30m」
 // 値に空白を含めたい場合はキーの続きとしてつなげる (例: q3:不登校 又はニート)
-export function parseVoteText(value: string): { question: string; options: string[]; showResults: boolean; endsAt: Date | null } {
+export function parseVoteText(value: string): { question: string; options: string[]; showResults: boolean; multiple: boolean; endsAt: Date | null } {
   const buckets: Record<string, string[]> = {};
   let current: string | null = null;
   for (const token of value.trim().split(/\s+/)) {
-    const keyed = token.match(/^(q[1-5]|r|d):([\s\S]*)$/);
+    const keyed = token.match(/^(q[1-5]|r|m|d):([\s\S]*)$/);
     if (keyed) current = keyed[1]!;
     else if (current === null) current = 'question';
     const bucket = buckets[current] ?? (buckets[current] = []);
@@ -80,9 +84,12 @@ export function parseVoteText(value: string): { question: string; options: strin
   const rawResults = (buckets.r ?? []).join(' ').trim().toLowerCase();
   if (rawResults && !['true', 'false', 'on', 'off'].includes(rawResults)) throw new UserError('表示設定 (r:) は true/false または on/off で指定してください。');
   const showResults = !rawResults || rawResults === 'true' || rawResults === 'on';
+  const rawMultiple = (buckets.m ?? []).join(' ').trim().toLowerCase();
+  if (rawMultiple && !['true', 'false', 'on', 'off'].includes(rawMultiple)) throw new UserError('複数選択 (m:) は true/false または on/off で指定してください。');
+  const multiple = rawMultiple === 'true' || rawMultiple === 'on';
   const duration = (buckets.d ?? []).join(' ').trim();
   const endsAt = duration ? parsePollDuration(duration) : null;
-  return { question, options, showResults, endsAt };
+  return { question, options, showResults, multiple, endsAt };
 }
 
 // 選択肢の行: テキストの右に投票ボタン (Section + Button accessory)
@@ -100,7 +107,7 @@ function pollFooterText(poll: PollData, tally: PollTally, total: number): string
   const ends = poll.endsAt ? Math.floor(poll.endsAt / 1000) : null;
   const status = poll.ended
     ? `-# ${uiEmoji.check} **終了した投票**${ends ? ` ・ 終了: <t:${ends}:f>` : ''}`
-    : `-# ${uiEmoji.time} 自動終了: ${poll.endsAt ? `<t:${ends}:R> (<t:${ends}:f>)` : 'なし'}`;
+    : `-# ${uiEmoji.time} 自動終了: ${poll.endsAt ? `<t:${ends}:R> (<t:${ends}:f>)` : 'なし'}${poll.multiple ? ' ・ 複数選択可' : ''}`;
   // 合計投票数はどちらのモードでもリアルタイム表示。個別の票数はshowResultsがfalseなら伏せる
   const voters = `-# ${uiEmoji.reporter} ${tally.voters}人が投票${poll.ended || poll.showResults ? ` (総${total}票)` : ''}`;
   return `${status}\n${voters}`;
@@ -119,7 +126,7 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   container.addTextDisplayComponents(text(`## ${uiEmoji.count} 匿名投票`));
   container.addTextDisplayComponents(text(`**${poll.question}**`));
   container.addSeparatorComponents(new SeparatorBuilder());
-  const total = tally.voters;
+  const total = tally.votes;
   const divider = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small);
   for (const [index] of poll.options.entries()) {
     if (poll.ended) container.addTextDisplayComponents(text(pollOptionText(poll, tally, total, index)));
@@ -144,13 +151,16 @@ export function pollView(poll: PollData, tally: PollTally, pollId = ''): Contain
   return container;
 }
 
-// 終了のお知らせの結果部分: 一番票の入った選択肢だけを「投票を見る」ボタン付きで表示 (0票なら何も出さない)
+// 終了のお知らせの結果部分: 一番票の入った選択肢を「投票を見る」ボタン付きで表示 (0票なら何も出さない)
+// 最多票が並んだら勝敗は付けず「結果は引き分けでした」とだけ伝える
 export function pollEndResultView(poll: PollData, tally: PollTally, url: string): ContainerBuilder | null {
   if (tally.voters <= 0) return null;
   const top = tally.counts.reduce((best, count, index) => count > tally.counts[best]! ? index : best, 0);
-  return new ContainerBuilder().addSectionComponents(new SectionBuilder()
-    .addTextDisplayComponents(text(pollOptionText(poll, tally, tally.voters, top)))
-    .setButtonAccessory(new ButtonBuilder().setLabel('投票を見る').setStyle(ButtonStyle.Link).setURL(url)));
+  const tied = tally.counts.filter(count => count === tally.counts[top]).length > 1;
+  const section = new SectionBuilder()
+    .addTextDisplayComponents(text(tied ? '結果は引き分けでした。' : pollOptionText(poll, tally, tally.votes, top)))
+    .setButtonAccessory(new ButtonBuilder().setLabel('投票を見る').setStyle(ButtonStyle.Link).setURL(url));
+  return new ContainerBuilder().addSectionComponents(section);
 }
 
 // 案内の「ヘルプ・詳細」と同じラベル (server設定のpanel.helpLabel既定値と揃えている)
@@ -162,6 +172,7 @@ export function pollHelp(config: Config): ContainerBuilder {
   result.addSeparatorComponents(new SeparatorBuilder());
   result.addTextDisplayComponents(text(`### ${uiEmoji.check} 投票の方法
 選択肢の**「投票する」**を押して投票します。1人1票で、別の選択肢を押すと票を変更、**「投票を取り消す」**で取り消せます。
+開始者が**複数選択を許可**した投票では、複数の選択肢に投票できます。同じ選択肢をもう一度押すと、その票だけ外れます。
 開始者は**「投票を終了」**で締め切れます。自動終了が設定されているときは、その時刻に結果が開票されます。`));
   result.addSeparatorComponents(new SeparatorBuilder());
   result.addTextDisplayComponents(text(`### ${uiEmoji.count} 結果の表示

@@ -114,7 +114,11 @@ CREATE TABLE IF NOT EXISTS v2_poll_votes (
   option_index integer NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (poll_id, user_key)
 );
-ALTER TABLE v2_polls ADD COLUMN IF NOT EXISTS show_results boolean NOT NULL DEFAULT true;`;
+ALTER TABLE v2_polls ADD COLUMN IF NOT EXISTS show_results boolean NOT NULL DEFAULT true;
+ALTER TABLE v2_polls ADD COLUMN IF NOT EXISTS multiple boolean NOT NULL DEFAULT false;
+-- 複数選択投票: 1人が複数の選択肢に投票できるようPKを (poll_id,user_key,option_index) に広げる
+ALTER TABLE v2_poll_votes DROP CONSTRAINT IF EXISTS v2_poll_votes_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS v2_poll_votes_key ON v2_poll_votes(poll_id,user_key,option_index);`;
 
 const reportRetrySchema = `
 CREATE TABLE IF NOT EXISTS v2_legacy_lookup_blocks(channel_id text PRIMARY KEY);
@@ -143,7 +147,7 @@ function readGraceDays(): number {
 
 export interface PollRow {
   id: string; guild_id: string; channel_id: string; message_id: string;
-  question: string; options: string[]; creator_key: string; show_results: boolean;
+  question: string; options: string[]; creator_key: string; show_results: boolean; multiple: boolean;
   ends_at: Date | null; ended_at: Date | null; created_at: Date;
 }
 
@@ -612,29 +616,59 @@ export class Store {
     if (!row) return null;
     return {
       id: row.id as string, guild_id: row.guild_id as string, channel_id: row.channel_id as string, message_id: row.message_id as string,
-      question: row.question as string, options: Array.isArray(row.options) ? row.options as string[] : [], creator_key: row.creator_key as string, show_results: row.show_results !== false,
+      question: row.question as string, options: Array.isArray(row.options) ? row.options as string[] : [], creator_key: row.creator_key as string, show_results: row.show_results !== false, multiple: row.multiple === true,
       ends_at: row.ends_at ? new Date(row.ends_at as string) : null, ended_at: row.ended_at ? new Date(row.ended_at as string) : null, created_at: new Date(row.created_at as string),
     };
   }
-  async createPoll(input: { id: string; guildId: string; channelId: string; messageId: string; creatorKey: string; question: string; options: string[]; showResults: boolean; endsAt: Date | null }): Promise<void> {
-    await this.pool.query('INSERT INTO v2_polls(id,guild_id,channel_id,message_id,question,options,creator_key,show_results,ends_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [input.id, input.guildId, input.channelId, input.messageId, input.question, JSON.stringify(input.options), input.creatorKey, input.showResults, input.endsAt]);
+  async createPoll(input: { id: string; guildId: string; channelId: string; messageId: string; creatorKey: string; question: string; options: string[]; showResults: boolean; multiple: boolean; endsAt: Date | null }): Promise<void> {
+    await this.pool.query('INSERT INTO v2_polls(id,guild_id,channel_id,message_id,question,options,creator_key,show_results,multiple,ends_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [input.id, input.guildId, input.channelId, input.messageId, input.question, JSON.stringify(input.options), input.creatorKey, input.showResults, input.multiple, input.endsAt]);
   }
   async poll(id: string): Promise<PollRow | null> {
     return this.pollRow((await this.pool.query('SELECT * FROM v2_polls WHERE id=$1', [id])).rows[0]);
   }
   // 終了済みの投票・範囲外の選択肢・期限切れ (未終了でも) は受け付けない (チェックと書き込みの間の終了にも対応)
   // 戻り値: cast=新規投票 / changed=票の変更 / same=同じ選択肢の押し直し / rejected=受け付けず
-  async castPollVote(id: string, userKey: string, optionIndex: number): Promise<'cast' | 'changed' | 'same' | 'rejected'> {
+  // 戻り値: cast=新規投票 / changed=票の変更 / same=同じ選択肢の押し直し / removed=複数選択で票を外した / rejected=受け付けず
+  async castPollVote(id: string, userKey: string, optionIndex: number, multiple = false): Promise<'cast' | 'changed' | 'same' | 'removed' | 'rejected'> {
+    if (multiple) {
+      // 複数選択: 同じ選択肢の再押下はトグルで票を外す。1人で複数選択肢に票を置ける
+      const rows = (await this.pool.query(`WITH eligible AS (
+          SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL AND (ends_at IS NULL OR ends_at>now())
+            AND $3>=0 AND $3<jsonb_array_length(options)
+        ), removed AS (
+          DELETE FROM v2_poll_votes WHERE poll_id=$1 AND user_key=$2 AND option_index=$3
+            AND EXISTS(SELECT 1 FROM eligible) RETURNING 1
+        ), added AS (
+          INSERT INTO v2_poll_votes(poll_id,user_key,option_index)
+          SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM eligible) AND NOT EXISTS(SELECT 1 FROM removed)
+          ON CONFLICT DO NOTHING
+          RETURNING 1
+        )
+        SELECT CASE
+          WHEN NOT EXISTS(SELECT 1 FROM eligible) THEN 'rejected'
+          WHEN EXISTS(SELECT 1 FROM removed) THEN 'removed'
+          WHEN EXISTS(SELECT 1 FROM added) THEN 'cast'
+          ELSE 'same' END AS result`, [id, userKey, optionIndex])).rows;
+      return (rows[0] as { result: 'cast' | 'removed' | 'same' | 'rejected' } | undefined)?.result ?? 'rejected';
+    }
     const rows = (await this.pool.query(`WITH eligible AS (
         SELECT 1 FROM v2_polls WHERE id=$1 AND ended_at IS NULL AND (ends_at IS NULL OR ends_at>now())
           AND $3>=0 AND $3<jsonb_array_length(options)
       ), previous AS (
+        -- 複数選択対応でPKが (poll_id,user_key,option_index) に広がったため、単一モードは「1人の票を全削除してから入れ直す」方式にする
+        -- (previous/upsertは同一スナップショットで評価されるため、削除前の状態で判定できる)
         SELECT option_index FROM v2_poll_votes WHERE poll_id=$1 AND user_key=$2
+      ), cleared AS (
+        -- 別の選択肢の票だけを先に外す (同じ選択肢の行は残す: 同一キーの削除+挿入は同一ステートメント内で
+        -- スナップショットが共有されるため衝突してINSERTが捨てられる)
+        DELETE FROM v2_poll_votes WHERE poll_id=$1 AND user_key=$2
+          AND option_index<>$3
+          AND EXISTS(SELECT 1 FROM eligible)
       ), upsert AS (
         INSERT INTO v2_poll_votes(poll_id,user_key,option_index)
         SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM eligible)
-        ON CONFLICT(poll_id,user_key) DO UPDATE SET option_index=EXCLUDED.option_index,updated_at=now()
+        ON CONFLICT DO NOTHING
       )
       SELECT CASE
         WHEN NOT EXISTS(SELECT 1 FROM eligible) THEN 'rejected'
@@ -647,12 +681,13 @@ export class Store {
     return ((await this.pool.query(`DELETE FROM v2_poll_votes v WHERE v.poll_id=$1 AND v.user_key=$2
       AND EXISTS(SELECT 1 FROM v2_polls p WHERE p.id=$1 AND p.ended_at IS NULL AND (p.ends_at IS NULL OR p.ends_at>now()))`, [id, userKey])).rowCount ?? 0) > 0;
   }
-  async pollTally(id: string, optionCount: number): Promise<{ counts: number[]; voters: number }> {
+  async pollTally(id: string, optionCount: number): Promise<{ counts: number[]; voters: number; votes: number }> {
     const rows = (await this.pool.query('SELECT option_index, count(*)::int AS votes FROM v2_poll_votes WHERE poll_id=$1 GROUP BY option_index', [id])).rows as { option_index: number; votes: number }[];
     const counts = Array.from({ length: optionCount }, () => 0);
     for (const row of rows) if (Number.isInteger(row.option_index) && row.option_index >= 0 && row.option_index < optionCount) counts[row.option_index] = row.votes;
-    const voters = rows.reduce((sum, row) => sum + row.votes, 0);
-    return { counts, voters };
+    // voters=投票した人数 (重複なし) / votes=総票数 (複数選択ではvotersを超える)
+    const stats = (await this.pool.query('SELECT count(DISTINCT user_key)::int AS voters, count(*)::int AS votes FROM v2_poll_votes WHERE poll_id=$1', [id])).rows[0] as { voters: number; votes: number };
+    return { counts, voters: stats.voters, votes: stats.votes };
   }
   async endPoll(id: string): Promise<boolean> {
     return ((await this.pool.query('UPDATE v2_polls SET ended_at=now() WHERE id=$1 AND ended_at IS NULL', [id])).rowCount ?? 0) > 0;

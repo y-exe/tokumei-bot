@@ -20,7 +20,8 @@ export const commands = [
     .addStringOption(option => option.setName('option3').setDescription('お題3 (任意)').setMaxLength(40))
     .addStringOption(option => option.setName('option4').setDescription('お題4 (任意)').setMaxLength(40))
     .addStringOption(option => option.setName('option5').setDescription('お題5 (任意)').setMaxLength(40))
-    .addStringOption(option => option.setName('duration').setDescription('自動終了時間 (例: 30=30分 / 12h=12時間 / 3d=3日。省略で無期限)').setMaxLength(8)),
+    .addStringOption(option => option.setName('duration').setDescription('自動終了時間 (例: 30=30分 / 12h=12時間 / 3d=3日。省略で無期限)').setMaxLength(8))
+    .addBooleanOption(option => option.setName('multiple').setDescription('1人が複数の選択肢に投票できるようにする')),
   guildCommand('mine', 'このチャンネルの自分の投稿を確認・編集・削除する'),
   guildCommand('reports', 'このチャンネルの未対応の通報を確認する'),
   guildCommand('help', 'このチャンネルのルールと使い方を見る'),
