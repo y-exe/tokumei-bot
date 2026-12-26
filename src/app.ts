@@ -144,8 +144,9 @@ export class App {
       const options = [1, 2, 3, 4, 5]
         .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')
         .filter(value => value.length > 0);
-      const showResults = interaction.options.getBoolean('results', true);
-      const multiple = interaction.options.getBoolean('multiple') ?? false;
+      const show = interaction.options.getString('show', true);
+      const showResults = show !== 'off';
+      const multiple = interaction.options.getString('multiple') === 'on';
       const duration = interaction.options.getString('duration')?.trim();
       const endsAt = duration ? parsePollDuration(duration) : null;
       const created = await this.publishPoll(guildId, channelId, interaction.user.id, { question, options, showResults, multiple, endsAt }, components => interaction.editReply(payload(components, false)));

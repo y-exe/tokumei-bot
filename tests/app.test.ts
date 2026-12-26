@@ -664,7 +664,7 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   const flush = () => new Promise(resolve => setTimeout(resolve, 10));
   bot.client.channels = { fetch: async () => ({ id: 'c', type: ChannelType.GuildText, guild: { id: 'g' }, isThread: () => false, isDMBased: () => false, send: async (p: unknown) => { sent++; sends.push(JSON.stringify(p)); return { id: 'm-poll', delete: async () => {} }; }, messages: { edit: async () => { edited++; } } }) } as never;
   bot.respond = async (_interaction: never, components: never) => { replies.push(components); };
-  await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : undefined, getBoolean: () => true } , editReply: async (p: unknown) => { sent++; sentPayload = JSON.stringify(p); return { id: 'm-poll', delete: async () => {} }; }, followUp: async (p: unknown) => { follows.push(p); } }) as never);
+  await bot.vote(interaction({ commandName: 'vote', options: { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : name === 'show' || name === 'multiple' ? 'on' : undefined, getBoolean: () => true } , editReply: async (p: unknown) => { sent++; sentPayload = JSON.stringify(p); return { id: 'm-poll', delete: async () => {} }; }, followUp: async (p: unknown) => { follows.push(p); } }) as never);
   assert.equal(sent, 1); // 投票カードは元応答 (editReply) として投稿される
   assert.ok(!sentPayload.includes('が投票を開始しました')); // 開始者行は廃止 (標準の「/voteを使用」表示に任せる)
   assert.equal(created.length, 1);
