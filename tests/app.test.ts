@@ -698,17 +698,19 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
 test('/vote はBotに閲覧・送信権限のないチャンネル (非公開スレッドなど) では作成を拒否する', async () => {
   const bot = app();
   const follows: unknown[] = [];
+  const replies: unknown[] = [];
   let created = 0;
   (bot.store as unknown as Record<string, unknown>).createPoll = async () => { created++; };
   const channel = { id: 'c', type: ChannelType.GuildPublicThread, guild: { id: 'g' }, isThread: () => true, isDMBased: () => false, send: async () => ({ id: 'm-poll', delete: async () => {} }), messages: { edit: async () => {} } };
   bot.client.channels = { fetch: async () => channel } as never;
   const options = { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : name === 'show' || name === 'multiple' ? 'on' : undefined, getBoolean: () => true };
-  const run = (appPermissions: PermissionsBitField) => bot.vote(interaction({ commandName: 'vote', appPermissions, options, editReply: async () => ({ id: 'm-poll', delete: async () => {} }), followUp: async (p: unknown) => { follows.push(p); } }) as never);
+  const run = (appPermissions: PermissionsBitField) => bot.vote(interaction({ commandName: 'vote', appPermissions, options, reply: async (p: unknown) => { replies.push(p); }, editReply: async () => ({ id: 'm-poll', delete: async () => {} }), followUp: async (p: unknown) => { follows.push(p); } }) as never);
   await run(new PermissionsBitField([PermissionFlagsBits.SendMessages])); // 閲覧権限なし (非公開スレッドでBot未追加)
   await run(new PermissionsBitField([PermissionFlagsBits.ViewChannel])); // 送信権限なし
   assert.equal(created, 0);
-  assert.equal(follows.length, 2);
-  for (const follow of follows) assert.ok(JSON.stringify(follow).includes('閲覧・送信権限がありません'));
+  assert.equal(replies.length, 2); // 未応答のときはfollowUp (初期応答扱いで公開になる) ではなくreplyで返す
+  assert.equal(follows.length, 0);
+  for (const reply of replies) assert.ok(JSON.stringify(reply).includes('閲覧・送信権限がありません') && JSON.stringify(reply).includes('32832')); // Ephemeral|ComponentsV2
   await run(new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessagesInThreads])); // スレッドなら作成できる
   assert.equal(created, 1);
 });

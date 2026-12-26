@@ -168,7 +168,10 @@ export class App {
     } catch (error) {
       const detail = error instanceof UserError ? error.message : '投票を作成できませんでした。';
       if (!(error instanceof UserError)) console.error('/voteの処理に失敗しました', error);
-      await interaction.followUp(payload([card('投票を作成できません', detail, colors.warning)])).catch(() => undefined);
+      const failure = card('投票を作成できません', detail, colors.warning);
+      // 未応答のときにfollowUpすると初期応答扱いでephemeralが無視され全員に見えるので、その場合はreplyで出す
+      if (interaction.deferred || interaction.replied) await interaction.followUp(payload([failure])).catch(() => undefined);
+      else await interaction.reply(payload([failure])).catch(() => undefined);
     }
   }
 
