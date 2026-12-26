@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { cleanSharedUrls } from '../src/domain/urls.js';
 
 test('Xの共有URLは本文・Markdown・複数リンクでもクエリを除去する', () => {
@@ -28,19 +28,21 @@ test('画像配信URL・他サイト・検索やプロフィールの機能用�
     'https://x.com/search?q=example&s=20',
     'https://x.com/example?a=value',
     'https://x.com/example/status/123',
-  ]) assert.equal(cleanSharedUrls(value), value);
+  ])
+    assert.equal(cleanSharedUrls(value), value);
 });
 
 test('全サイトの既知の計測情報だけ除去し、無効時・署名・機能用パラメーターは維持する', () => {
-  const value='https://example.com/page?id=12&utm_source=share&format=jpg&gclid=tracking&q=a%20b#part';
-  assert.equal(cleanSharedUrls(value),'https://example.com/page?id=12&format=jpg&q=a%20b#part');
-  assert.equal(cleanSharedUrls(value,false),value);
-  assert.equal(cleanSharedUrls('https://x.com/a/status/123?a=private&s=20',false),'https://x.com/a/status/123?a=private&s=20');
-  assert.equal(cleanSharedUrls('https://example.com/?utm_source=one&utm_source=two&fbclid=x'),'https://example.com/');
-  assert.equal(cleanSharedUrls('https://example.com/?a=one&s=search&format=png&name=large'),'https://example.com/?a=one&s=search&format=png&name=large');
-  for(const key of ['sig','token','X-Amz-Signature','X-Goog-Credential','expires','Policy','hmac']) {
-    const signed=`https://example.com/image?${key}=signed&utm_source=value&format=jpg`;
-    assert.equal(cleanSharedUrls(signed),signed);
+  const value = 'https://example.com/page?id=12&utm_source=share&format=jpg&gclid=tracking&q=a%20b#part';
+  assert.equal(cleanSharedUrls(value), 'https://example.com/page?id=12&format=jpg&q=a%20b#part');
+  assert.equal(cleanSharedUrls(value, false), value);
+  assert.equal(cleanSharedUrls('https://x.com/a/status/123?a=private&s=20', false), 'https://x.com/a/status/123?a=private&s=20');
+  assert.equal(cleanSharedUrls('https://example.com/?utm_source=one&utm_source=two&fbclid=x'), 'https://example.com/');
+  assert.equal(cleanSharedUrls('https://example.com/?a=one&s=search&format=png&name=large'), 'https://example.com/?a=one&s=search&format=png&name=large');
+  for (const key of ['sig', 'token', 'X-Amz-Signature', 'X-Goog-Credential', 'expires', 'Policy', 'hmac']) {
+    const signed = `https://example.com/image?${key}=signed&utm_source=value&format=jpg`;
+    assert.equal(cleanSharedUrls(signed), signed);
   }
-  const malformed='https://example.com/?%ZZ=value&utm_source=share';assert.equal(cleanSharedUrls(malformed),malformed);
+  const malformed = 'https://example.com/?%ZZ=value&utm_source=share';
+  assert.equal(cleanSharedUrls(malformed), malformed);
 });

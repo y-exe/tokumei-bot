@@ -13,7 +13,9 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "start": "bun src/index.ts",
     "commands": "bun src/register.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "lint": "biome check src tests biome.json",
+    "format": "biome check --write src tests biome.json"
   },
   "dependencies": {
     "discord.js": "14.29.0",
@@ -28,6 +30,7 @@
     "undici": "^6.29.1"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@electric-sql/pglite": "^0.5.8",
     "@electric-sql/pglite-socket": "^0.2.11",
     "@types/node": "^22.19.0",

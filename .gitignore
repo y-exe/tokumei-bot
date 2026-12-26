@@ -7,6 +7,7 @@ dist/
 coverage/
 *.json
 !package.json
+!biome.json
 !package-lock.json
 !tsconfig.json
 !tests/fixtures/*.json

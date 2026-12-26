@@ -10,13 +10,15 @@ export class SecretBox {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, iv);
     const data = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-    return [iv, cipher.getAuthTag(), data].map(part => part.toString('base64')).join('.');
+    return [iv, cipher.getAuthTag(), data].map((part) => part.toString('base64')).join('.');
   }
   fingerprint(kind: string, ...values: string[]): string {
-    return createHmac('sha256', this.key).update(JSON.stringify(['flood-control-v1', kind, ...values])).digest('hex');
+    return createHmac('sha256', this.key)
+      .update(JSON.stringify(['flood-control-v1', kind, ...values]))
+      .digest('hex');
   }
   open(value: string): string {
-    const [iv, tag, data] = value.split('.').map(part => Buffer.from(part, 'base64'));
+    const [iv, tag, data] = value.split('.').map((part) => Buffer.from(part, 'base64'));
     if (!iv || !tag || !data) throw new Error('保存済み資格情報の形式が不正です。');
     const cipher = createDecipheriv('aes-256-gcm', this.key, iv);
     cipher.setAuthTag(tag);

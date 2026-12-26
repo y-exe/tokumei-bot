@@ -48,6 +48,17 @@ bun run dev
 `check`は型チェック、`test`はNode.jsのテストランナー、`dev`は変更監視付き起動です。
 `dev` は本番と同じPostgreSQL用の[環境変数](../operations/setup.md)を使用します。PGliteでの手動検証には上記の `local` を使ってください。
 
+### 静的検査・整形
+
+[Biome](https://biomejs.dev/)でlintと整形を行います。設定は `biome.json` (シングルクォート・LF・行幅160)。
+
+```sh
+bun run lint    # 違反の確認
+bun run format  # 自動修正
+```
+
+コミット前に `check`・`lint`・`test` を通しておきます。行末は `.gitattributes` によりリポジトリ全体でLFに統一されます。
+
 ## ファイル配置
 
 | 場所 | 役割 |
@@ -56,7 +67,7 @@ bun run dev
 | `src/commands.ts`・`src/register.ts` | コマンド定義・登録 |
 | `src/domain/` | 設定、投稿検証、共通エラー |
 | `src/ui/` | 案内、フォーム、プレビュー、操作セッション |
-| `src/services/` | 投稿・案内再送・通報処罰・通常投稿の制御 |
+| `src/services/` | 投稿・投票・通報・処罰・設定エディタなどのドメイン処理 |
 | `src/media/` | URL取得、加工、モデル推論、安全判定 |
 | `src/infra/` | DB、暗号化、直列化、診断、監視、lookup |
 | `tests/` | 機能・回帰テスト |

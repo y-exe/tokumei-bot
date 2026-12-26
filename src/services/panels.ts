@@ -1,13 +1,16 @@
-import { MessageFlags, type Client } from 'discord.js';
+import { type Client, MessageFlags } from 'discord.js';
 import { isPostingChannel, type PostingChannel } from '../domain/channels.js';
-import type { Store, ChannelSettings } from '../infra/store.js';
-import { SerialQueue } from '../infra/serial.js';
 import { UserError } from '../domain/errors.js';
+import { SerialQueue } from '../infra/serial.js';
+import type { ChannelSettings, Store } from '../infra/store.js';
 import { panelPayload } from '../ui/components.js';
 
 export class Panels {
   private queue = new SerialQueue();
-  constructor(readonly client: Client, readonly store: Store) {}
+  constructor(
+    readonly client: Client,
+    readonly store: Store,
+  ) {}
   async bump(guildId: string, channelId: string): Promise<void> {
     return this.queue.run(`${guildId}:${channelId}`, 0, async () => {
       const settings = await this.store.settings(guildId, channelId, true);
@@ -44,22 +47,31 @@ export class Panels {
   }
   private async isLatest(channel: PostingChannel, panelId: string | null): Promise<boolean> {
     if (!panelId) return false;
-    try { return (await channel.messages.fetch({ limit: 1 })).first()?.id === panelId; }
-    catch { return false; }
+    try {
+      return (await channel.messages.fetch({ limit: 1 })).first()?.id === panelId;
+    } catch {
+      return false;
+    }
   }
   private async resend(channel: PostingChannel, settings: ChannelSettings): Promise<void> {
     const sent = await channel.send({ ...panelPayload(settings.config), flags: MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications });
     let replaced: boolean;
-    try { replaced = await this.store.replacePanel(settings, sent.id); }
-    catch (error) { await sent.delete().catch(() => undefined); throw error; }
+    try {
+      replaced = await this.store.replacePanel(settings, sent.id);
+    } catch (error) {
+      await sent.delete().catch(() => undefined);
+      throw error;
+    }
     if (!replaced) {
       await sent.delete().catch(() => undefined);
       throw new UserError('案内の設定が更新されたため、再送を取り消しました。');
     }
     if (settings.panelId) {
-      try { await channel.messages.delete(settings.panelId); }
-      catch (error) {
-        if (!(typeof error === 'object' && error && 'code' in error && error.code === 10008)) throw new UserError('新しい案内は再送しましたが、古い案内を削除できませんでした。');
+      try {
+        await channel.messages.delete(settings.panelId);
+      } catch (error) {
+        if (!(typeof error === 'object' && error && 'code' in error && error.code === 10008))
+          throw new UserError('新しい案内は再送しましたが、古い案内を削除できませんでした。');
       }
     }
   }

@@ -5,17 +5,28 @@ import type { Store } from './store.js';
 export function healthServer(client: Pick<Client, 'isReady'>, store: Pick<Store, 'pool'>, port: number, host = '0.0.0.0'): Server {
   const server = createServer((request, response) => {
     if (request.url === '/live') {
-      response.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return;
+      response.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+      return;
     }
-    if (request.url !== '/ready') { response.writeHead(404).end(); return; }
+    if (request.url !== '/ready') {
+      response.writeHead(404).end();
+      return;
+    }
     void (async () => {
       try {
-        if (!client.isReady()) { response.writeHead(503).end('starting'); return; }
-        await store.pool.query('SELECT 1'); response.writeHead(200).end('ready');
-      } catch { response.writeHead(503).end('database unavailable'); }
+        if (!client.isReady()) {
+          response.writeHead(503).end('starting');
+          return;
+        }
+        await store.pool.query('SELECT 1');
+        response.writeHead(200).end('ready');
+      } catch {
+        response.writeHead(503).end('database unavailable');
+      }
     })();
   });
-  server.listen(port, host); return server;
+  server.listen(port, host);
+  return server;
 }
 
 export async function heartbeat(url: string | undefined, healthy: boolean): Promise<void> {

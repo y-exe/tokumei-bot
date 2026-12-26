@@ -1,5 +1,5 @@
-import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { Sessions } from '../src/ui/sessions.js';
 
 type Session = { owner: string; guildId: string; channelId: string };

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { REST, Routes } from 'discord.js';
 import { commands } from './commands.js';
-import { registerGlobalCommands, registerGuildCommands, commandRegistrationApi } from './infra/command-registration.js';
+import { commandRegistrationApi, registerGlobalCommands, registerGuildCommands } from './infra/command-registration.js';
 
 const token = process.env.DISCORD_BOT_TOKEN ?? process.env.token;
 const application = process.env.DISCORD_APPLICATION_ID;
@@ -11,7 +11,7 @@ const guild = process.argv.includes('--guild') ? process.env.DISCORD_GUILD_ID : 
 if (process.argv.includes('--guild') && !guild) throw new Error('サーバー個別の登録にはDISCORD_GUILD_IDを指定してください。');
 if (guild && !/^\d{17,20}$/.test(guild)) throw new Error('DISCORD_GUILD_IDにはサーバーIDを指定してください。');
 const rest = new REST({ version: '10' }).setToken(token);
-const current = await rest.get(Routes.oauth2CurrentApplication()) as { id: string };
+const current = (await rest.get(Routes.oauth2CurrentApplication())) as { id: string };
 if (current.id !== application) throw new Error('トークンとDISCORD_APPLICATION_IDの対象が一致しません。');
 const api = commandRegistrationApi(rest, application);
 if (guild) {
