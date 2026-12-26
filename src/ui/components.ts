@@ -1,7 +1,9 @@
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder,
-  MessageFlags, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder,
-  type APIComponentInMessageActionRow, type APIMessageTopLevelComponent,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, CollapsibleBuilder, CollapsibleItemBuilder, ContainerBuilder,
+  MediaGalleryBuilder, MediaGalleryItemBuilder, MenuActionItemBuilder, MenuActionItemStyle, MessageFlags,
+  OverflowMenuBuilder, OverflowMenuGroupBuilder, SectionBuilder, SeparatorBuilder, TextDisplayBuilder,
+  ThumbnailBuilder,
+  type APIComponentInMessageActionRow, type APIMessageTopLevelComponent, type MessageActionRowComponentBuilder,
 } from 'discord.js';
 import { automaticUrlLabel, urlMethodLabel, retentionLabel, type Config } from '../domain/config.js';
 import { uiEmoji } from './emojis.js';
@@ -10,15 +12,31 @@ export { uiEmoji } from './emojis.js';
 export function button(id: string, label: string, style = ButtonStyle.Secondary): ButtonBuilder {
   return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 }
-export function row(...buttons: ButtonBuilder[]): ActionRowBuilder<ButtonBuilder> { return new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons); }
+export function row<CB extends MessageActionRowComponentBuilder = ButtonBuilder>(...components: CB[]): ActionRowBuilder<CB> { return new ActionRowBuilder<CB>().addComponents(...components); }
 export function text(value: string): TextDisplayBuilder { return new TextDisplayBuilder().setContent(value); }
+// オーバーフローメニュー: 操作を1つの「…」メニューにまとめる (1グループに最大8項目)
+export function menuItem(id: string, label: string, description?: string, style = MenuActionItemStyle.Default): MenuActionItemBuilder {
+  const item = new MenuActionItemBuilder().setCustomId(id).setLabel(label).setStyle(style);
+  return description ? item.setDescription(description) : item;
+}
+export function overflow(label: string, ...items: MenuActionItemBuilder[]): OverflowMenuBuilder {
+  return new OverflowMenuBuilder().addGroups(new OverflowMenuGroupBuilder().setLabel(label).addComponents(...items));
+}
+// 折りたたみ表示: 長い説明を開閉式の項目にまとめる (コンテナ直下・1つに最大10項目)。項目内にテキストとボタン行を置ける
+export function collapsibleItem(label: string, description: string | undefined, expanded: boolean, ...components: (TextDisplayBuilder | ActionRowBuilder<MessageActionRowComponentBuilder>)[]): CollapsibleItemBuilder {
+  const item = new CollapsibleItemBuilder().setLabel(label).setExpanded(expanded);
+  if (description) item.setDescription(description);
+  for (const component of components) 'setContent' in component ? item.addTextDisplayComponents(component) : item.addActionRowComponents(component);
+  return item;
+}
+export function collapsible(...items: CollapsibleItemBuilder[]): CollapsibleBuilder { return new CollapsibleBuilder().addItems(...items); }
 export const colors = { info: 0x3498db, settings: 0x3498db, success: 0x2ecc71, warning: 0xf39c12, danger: 0xe53935, report: 0xe74c3c, preview: 0x3498db } as const;
 export const legalLinks = '[利用規約](https://github.com/y-exe/tokumei-bot/blob/main/TERMS_OF_SERVICE.md)・[プライバシーポリシー](https://github.com/y-exe/tokumei-bot/blob/main/PRIVACY_POLICY.md)';
 export function card(title: string, description: string, color: number = colors.info, icon?: string): ContainerBuilder {
   const emoji = icon ?? (color === colors.success ? uiEmoji.check : color === colors.warning ? uiEmoji.warning : color === colors.danger ? uiEmoji.error : uiEmoji.info);
   return new ContainerBuilder().setAccentColor(color).addTextDisplayComponents(text(`## ${emoji} ${title}\n${description}`));
 }
-export function payload(components: (ContainerBuilder | ActionRowBuilder<ButtonBuilder>)[], ephemeral = true) {
+export function payload(components: (ContainerBuilder | ActionRowBuilder<MessageActionRowComponentBuilder>)[], ephemeral = true) {
   return { components, flags: ephemeral ? MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral : MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [] as ('users' | 'roles' | 'everyone')[] } };
 }

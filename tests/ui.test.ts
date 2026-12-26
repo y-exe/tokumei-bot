@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MessageFlags, ComponentType } from 'discord.js';
+import { MessageFlags, ComponentType, MenuActionItemStyle } from 'discord.js';
 import { defaults, defaultPanelDescription, resolveConfig, urlMethodLabel, parseRetention, retentionLabel, importTemplate, exportTemplate } from '../src/domain/config.js';
 import { panel, panelPayload, payload, help, legalLinks } from '../src/ui/components.js';
 import { postModal } from '../src/ui/modals.js';
@@ -13,7 +13,7 @@ function flatten(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.flatMap(flatten);
   if (!value || typeof value !== 'object') return [];
   const item = value as Record<string, unknown>;
-  return [item, ...flatten(item.components), ...flatten(item.component), ...flatten(item.accessory)];
+  return [item, ...flatten(item.components), ...flatten(item.component), ...flatten(item.accessory), ...flatten(item.items), ...flatten(item.groups)];
 }
 function customIds(value: unknown): string[] { return flatten(value).filter(item => typeof item.custom_id === 'string').map(item => item.custom_id as string); }
 
@@ -63,7 +63,7 @@ test('設定内の選択項目はすべて説明付きで、公開案内の投�
   const noCaption=(contentSelect.options as {value:string;label:string;default:boolean}[]).find(item=>item.value==='noCaption')!;
   assert.equal(noCaption.label,'画像に説明文を加えない');assert.equal(noCaption.default,false);
   for(const action of ['appearance','rules'])assert.equal(flatten(editor).find(item=>item.custom_id===`cfg:s:${action}`)?.style,1);
-  assert.equal(flatten(editor).find(item=>item.custom_id==='cfg:s:cancel')?.style,4);
+  assert.equal(flatten(editor).find(item=>item.custom_id==='cfg:s:cancel')?.style,MenuActionItemStyle.Danger);
   for(const setupPage of [0,1,2] as const)assert.equal(flatten(setupView('s',{...session,setupPage}).map(item=>item.toJSON())).find(item=>item.custom_id==='cfg:s:cancel')?.style,4);
   for(const control of flatten(editor).filter(item=>item.type===ComponentType.Button&&String(item.custom_id).startsWith('cfg:')))assert.equal(control.emoji,undefined);
   assert.ok(!customIds(editor).includes('cfg:s:restore'));
@@ -77,13 +77,20 @@ test('設定内の選択項目はすべて説明付きで、公開案内の投�
   assert.equal(children[4]!.type,ComponentType.Separator);
   assert.ok(String((children[5] as {content?:string}).content).includes('必要なものを選ぶと、上のプレビューに反映されます。'));
   assert.equal(children[7]!.type,ComponentType.Separator);
-  assert.equal(children[10]!.type,ComponentType.Separator);
-  assert.deepEqual(customIds(children[11]),['cfg:s:save','cfg:s:reset','cfg:s:export','cfg:s:import','cfg:s:cancel']);
+  assert.equal(children[10]!.type,ComponentType.ActionRow);
+  assert.deepEqual(customIds(children[10]),['cfg:s:save','cfg:s:reset','cfg:s:export','cfg:s:import','cfg:s:cancel']);
+  const overflowMenu=flatten(editor).find(item=>item.type===ComponentType.OverflowMenu) as {groups?:{components?:{label?:string;style?:number}[]}[]};
+  assert.equal(overflowMenu.groups?.[0]?.components?.length,4);
+  assert.ok(overflowMenu.groups?.[0]?.components?.some(item=>item.label==='キャンセル'&&item.style===MenuActionItemStyle.Danger));
   const other=otherView('s',session).map(item=>item.toJSON());
-  const sections=flatten(other).filter(item=>item.type===ComponentType.Section);
-  assert.equal(sections.length,8);
-  for(const section of sections)assert.equal((section.accessory as {type:number}).type,ComponentType.Button);
-  assert.equal(flatten(other).filter(item=>item.type===ComponentType.Separator).length,9);
+  const collapsibles=flatten(other).filter(item=>item.type===ComponentType.Collapsible) as {items?:{label?:string;description?:string;expanded?:boolean}[]}[];
+  assert.equal(collapsibles.length,1);
+  const collapsibleItems=collapsibles[0]!.items!;
+  assert.equal(collapsibleItems.length,8);
+  assert.equal(collapsibleItems.filter(item=>item.expanded).length,1); // 最初の項目だけ展開
+  assert.ok(collapsibleItems.every(item=>item.label&&item.label.length<=100&&item.description&&item.description.length<=100));
+  assert.equal(flatten(other).filter(item=>item.type===ComponentType.Button&&item.label==='設定する').length,8);
+  assert.equal(flatten(other).filter(item=>item.type===ComponentType.Separator).length,2);
   assert.ok(!customIds(other).includes('cfg:s:buttons'));
   assert.ok(flatten(other).filter(item=>typeof item.type==='number').length<=40);
   for(const action of ['limitsbasic','spam','identity','urlcleanup','references','restore'])assert.ok(customIds(other).includes(`cfg:s:${action}`));
@@ -91,6 +98,10 @@ test('設定内の選択項目はすべて説明付きで、公開案内の投�
   assert.equal((providers.options as {value:string}[]).at(-1)!.value,'direct');
   const feature=flatten(setupView('s',{...session,setupPage:0}).map(item=>item.toJSON())).find(item=>item.custom_id==='cfg:s:features')!;
   assert.ok((feature.options as {description:string}[]).every(item=>item.description.length<35));
+  const confirm=setupView('s',{...session,setupPage:2}).map(item=>item.toJSON());
+  const confirmCollapsible=flatten(confirm).find(item=>item.type===ComponentType.Collapsible) as {items?:{expanded?:boolean}[]};
+  assert.equal(confirmCollapsible?.items?.length,2);
+  assert.equal(confirmCollapsible.items!.filter(item=>item.expanded).length,1);
   const heading=flatten(buttonSettingsView('s',session).map(item=>item.toJSON())).find(item=>String(item.content).includes('ボタンの設定'))!;
   assert.ok(!String(heading.content).includes('📝'));
   for (const metadata of [true, false, undefined]) {

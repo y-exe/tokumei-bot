@@ -405,7 +405,7 @@ test('Bot管理者はDiscord管理権限なしでサーバー標準の編集と�
   const id = bot.editors.create({owner:owner.id,guildId:'g',channelId:'c',scope:'guild',original:snapshot,value:structuredClone(defaults),installing:false});
   bot.respond = async () => {};
   await bot.configure(interaction({user:owner,customId:`cfg:${id}:back`,update:async()=>{}}) as ButtonInteraction,id,'back');
-  await bot.modal(interaction({user:owner,customId:`edit:${id}:appearance`,fields:{getTextInputValue:(name:string)=>({title:'管理者による変更',description:'',color:'なし',footer:''})[name]},isFromMessage:()=>true,update:async()=>{}}) as ModalSubmitInteraction);
+  await bot.modal(interaction({user:owner,customId:`edit:${id}:appearance`,fields:{fields:{has:()=>false},getPickedColor:()=>null,getTextInputValue:(name:string)=>({title:'管理者による変更',description:'',footer:''})[name]},isFromMessage:()=>true,update:async()=>{}}) as ModalSubmitInteraction);
   assert.equal(bot.editors.get(id,owner.id,'g').value.panel?.color,null);
   let checked = false;
   bot.store.diagnostic = async () => {checked=true;return null;};
@@ -600,22 +600,26 @@ test('利用停止の設定は下書きに保持し、解除は管理権限を�
   assert.deepEqual(released,['g','c','300000000000000099','alice']);assert.ok(shown.includes('利用停止を解除しました'));
 });
 
-test('案内の色は空欄と「なし」で解除でき、不正入力では下書きを変更しない', async () => {
+test('案内の色はカラーピッカーで更新し、未選択は維持・解除切り替えで消える', async () => {
   const bot = app();
   const id = bot.editors.create({owner:'alice',guildId:'g',channelId:'c',scope:'channel',original:snapshot,value:{},installing:false});
-  const values: Record<string, string> = {title:defaults.panel.title,description:defaults.panel.description,color:'',footer:''};
+  let picked: number | null = null; let clear = false;
   const submit = () => interaction({customId:`edit:${id}:appearance`,memberPermissions:new PermissionsBitField(PermissionFlagsBits.ManageGuild),
-    fields:{getTextInputValue:(name:string)=>values[name]},isFromMessage:()=>true,update:async()=>{}}) as ModalSubmitInteraction;
-  for (const color of ['', '#000000', 'なし', ' #5865f2 ']) {
-    values.color = color;
-    await bot.modal(submit());
-    assert.equal(bot.editors.get(id,'alice','g').value.panel?.color, color.trim().startsWith('#') ? parseInt(color.trim().slice(1),16) : null);
-  }
+    fields:{fields:{has:(name:string)=>name==='clearColor'&&clear,get:(name:string)=>({type:ComponentType.StringSelect})},
+      getStringSelectValues:()=>[clear?'on':'off'],getPickedColor:()=>picked,
+      getTextInputValue:(name:string)=>({title:defaults.panel.title,description:defaults.panel.description,footer:''})[name]},isFromMessage:()=>true,update:async()=>{}}) as ModalSubmitInteraction;
+  await bot.modal(submit()); // 未選択・解除なし → 現状維持
+  assert.equal(bot.editors.get(id,'alice','g').value.panel?.color ?? null, null);
+  picked = 0x5865f2;
+  await bot.modal(submit());
+  assert.equal(bot.editors.get(id,'alice','g').value.panel?.color, 0x5865f2);
+  picked = null;
+  await bot.modal(submit()); // 未選択に戻しても維持
+  assert.equal(bot.editors.get(id,'alice','g').value.panel?.color, 0x5865f2);
+  clear = true;
+  await bot.modal(submit());
+  assert.equal(bot.editors.get(id,'alice','g').value.panel?.color ?? null, null);
   assert.equal((await bot.store.settings('g','c')).config.panel.color, defaults.panel.color);
-  const before = structuredClone(bot.editors.get(id,'alice','g').value);
-  values.color = '#xyzxyz';
-  await assert.rejects(bot.modal(submit()), /色は/);
-  assert.deepEqual(bot.editors.get(id,'alice','g').value, before);
 });
 
 test('説明文禁止への切り替え後は古い説明文モーダルもURLコマンドも受け付けない',async()=>{

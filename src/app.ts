@@ -338,7 +338,7 @@ export class App {
       if (interaction.isChatInputCommand()) await this.command(interaction);
       else if (interaction.isMessageContextMenuCommand()) await this.context(interaction);
       else if (interaction.isModalSubmit()) await this.modal(interaction);
-      else if (interaction.isButton() || interaction.isAnySelectMenu()) await this.component(interaction);
+      else if (interaction.isButton() || interaction.isAnySelectMenu() || interaction.isMenuActionItem()) await this.component(interaction);
     } catch (error) {
       const occurredAt = new Date();
       let reportCode: string | undefined;
@@ -567,7 +567,7 @@ export class App {
     else if (action.kind === 'edit') await this.editPost(interaction, action.messageId, content);
     else await this.updateCaption(interaction, action.previewId, content, true);
   }
-  async component(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction): Promise<void> {
+  async component(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction | import('discord.js').MenuActionItemInteraction): Promise<void> {
     const [prefix, id, action] = interaction.customId.split(':');
     if (prefix === 'pollhelp' && interaction.isButton()) {
       const settings = await this.store.settings(interaction.guildId!, interaction.channelId!, true);
@@ -702,7 +702,7 @@ export class App {
     }
     if (prefix === 'dismiss') { await this.respond(interaction, [card('キャンセルしました', '処置は実行されていません。')]); return; }
   }
-  async configure(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction, id: string, action: string): Promise<void> {
+  async configure(interaction: import('discord.js').ButtonInteraction | import('discord.js').AnySelectMenuInteraction | import('discord.js').MenuActionItemInteraction, id: string, action: string): Promise<void> {
     if (action === 'tools' && interaction.isStringSelectMenu()) {
       const selected = interaction.values[0];
       if (!selected || !['management', 'filter', 'export', 'import'].includes(selected)) throw new UserError('設定する項目を選択してください。');
@@ -976,10 +976,10 @@ export class App {
           editSection(copy,'panel',changes);break;
         }
         case 'appearance': {
-          const color = field('color').trim();
-          const noColor = color === '' || color === 'なし';
-          if (!noColor && !/^#[0-9a-f]{6}$/i.test(color)) throw new UserError('色は #5865f2 の形式か「なし」を入力してください。空欄でも解除できます。');
-          editSection(copy, 'panel', { title: field('title'), description: field('description'), color: noColor ? null : parseInt(color.slice(1), 16), footer: field('footer') }); break;
+          const current = editorConfig(copy).panel.color ?? null;
+          const clear = interaction.fields.fields.has('clearColor') && selected('clearColor') === 'on';
+          const picked = interaction.fields.getPickedColor('color');
+          editSection(copy, 'panel', { title: field('title'), description: field('description'), color: clear ? null : picked ?? current, footer: field('footer') }); break;
         }
         case 'images': editSection(copy, 'panel', { image: field('image'), thumbnail: field('thumbnail') }); break;
         case 'labels': editSection(copy, 'panel', { textLabel: field('textLabel'), imageLabel: field('imageLabel'), urlLabel: field('urlLabel'), helpLabel: field('helpLabel'), ...(field('urlLabel')!==editorConfig(copy).panel.urlLabel?{urlAutoLabel:false}:{}) }); break;

@@ -1,8 +1,8 @@
-import { ActionRowBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType, ContainerBuilder, RoleSelectMenuBuilder,
-  SeparatorBuilder, StringSelectMenuBuilder, SectionBuilder, ThumbnailBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType, ContainerBuilder, MenuActionItemStyle, OverflowMenuBuilder,
+  RoleSelectMenuBuilder, SeparatorBuilder, StringSelectMenuBuilder, SectionBuilder, ThumbnailBuilder } from 'discord.js';
 import { allowsDirectPosts, providerNames, retentionLabel, resolveConfig, type Config, type Overrides } from '../domain/config.js';
 import type { ChannelSettings, SavedSetup, SettingsBackup } from '../infra/store.js';
-import { button, card, colors, panel, row, text, uiEmoji } from './components.js';
+import { button, card, collapsible, collapsibleItem, colors, menuItem, overflow, panel, row, text, uiEmoji } from './components.js';
 import { addProviders } from './providers.js';
 import type { OwnedSession } from './sessions.js';
 export { editorModal } from './editor-modals.js';
@@ -51,9 +51,13 @@ export function editorView(id: string, session: EditorSession): ContainerBuilder
   menu.addActionRowComponents(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new StringSelectMenuBuilder()
     .setCustomId(`cfg:${id}:content`).setPlaceholder('追加したい機能を選ぶ').setMinValues(1).setMaxValues(options.length).addOptions(options)));
   if (config.content.urls) addProviders(menu, id, config);
-  menu.addSeparatorComponents(new SeparatorBuilder());
-  menu.addActionRowComponents(row(button(`cfg:${id}:save`, session.resuming ? '保存して再開' : session.installing ? '保存して設置' : '保存して反映', ButtonStyle.Success),
-    button(`cfg:${id}:reset`, session.scope === 'channel' ? '標準に戻す' : '初期値に戻す'), button(`cfg:${id}:export`, '書き出し'), button(`cfg:${id}:import`, '読み込み'), button(`cfg:${id}:cancel`, 'キャンセル', ButtonStyle.Danger)));
+  menu.addActionRowComponents(row<ButtonBuilder | OverflowMenuBuilder>(
+    button(`cfg:${id}:save`, session.resuming ? '保存して再開' : session.installing ? '保存して設置' : '保存して反映', ButtonStyle.Success),
+    overflow('その他の操作',
+      menuItem(`cfg:${id}:reset`, session.scope === 'channel' ? '標準に戻す' : '初期値に戻す', '下書きをサーバー標準・初期値に戻します。確認画面が出ます。'),
+      menuItem(`cfg:${id}:export`, '書き出し', '現在の下書き設定をファイルに書き出します。'),
+      menuItem(`cfg:${id}:import`, '読み込み', '書き出した設定ファイルを読み込みます。'),
+      menuItem(`cfg:${id}:cancel`, 'キャンセル', '変更を破棄して元の画面へ戻ります。', MenuActionItemStyle.Danger))));
   return [panel(config,true), menu];
 }
 
@@ -71,10 +75,9 @@ export function otherView(id: string, session: EditorSession): ContainerBuilder[
     ['display','表示・再送','案内の再送・URLボタン名','投稿後に案内を再送するか、URLボタン名を許可したSNS名に合わせるかを設定します。'],
     ['restore','設定バックアップ','保存から60日間・件数制限なし','保存時の設定を自動で保持し、保存から60日以上たつと削除します。読み込みは下書きに反映し、手動削除には確認が必要です。'],
   ] as const;
-  for (const [action,title,current,description] of entries) {
-    menu.addSeparatorComponents(new SeparatorBuilder());
-    menu.addSectionComponents(new SectionBuilder().addTextDisplayComponents(text(`### ${title}\n${current}\n${description}`)).setButtonAccessory(button(`cfg:${id}:${action}`, '設定する')));
-  }
+  menu.addSeparatorComponents(new SeparatorBuilder());
+  menu.addCollapsibleComponents(collapsible(...entries.map(([action, title, current, description], index) =>
+    collapsibleItem(title, current, index === 0, text(description), row(button(`cfg:${id}:${action}`, '設定する'))))));
   menu.addSeparatorComponents(new SeparatorBuilder());
   menu.addActionRowComponents(row(button(`cfg:${id}:back`, '設定に戻る', ButtonStyle.Primary)));
   return [menu];
@@ -121,9 +124,11 @@ export function setupView(id: string, session: EditorSession): ContainerBuilder[
       .addOptions({ label: 'NSFW（性的な露出）を許可', value: 'nsfw', description: '選択すると性器・女性の胸や乳首の露出を含む画像・動画を許可します。', default: config.content.allowNsfw ?? false },
         { label: 'NSFL（グロ・流血）を許可', value: 'nsfl', description: '選択するとグロ・流血を含む画像・動画を許可します。未選択は拒否です。', default: config.content.allowNsfl ?? false })));
   } else {
-    menu.addTextDisplayComponents(text(`### ${uiEmoji.check} 設置内容\n**有効な機能**：${[config.content.text && '匿名メッセージ', config.content.images && '画像・ファイル', config.content.urls && 'URL取得'].filter(Boolean).join('・')}\n${config.content.urls ? `**URL取得先**：${config.content.providers.map(provider => providerNames[provider]).join('・') || '未選択（URL取得は停止）'}\n` : ''}**通常投稿**：${allowsDirectPosts(config) ? '許可' : '削除・DM案内'}\n**NSFW**：${config.content.allowNsfw ? '許可' : '拒否'} / **NSFL**：${config.content.allowNsfl ? '許可' : '拒否'}`));
-    menu.addSeparatorComponents(new SeparatorBuilder());
-    menu.addTextDisplayComponents(text(`### ${uiEmoji.time} 匿名表示と保存\n**匿名ID**：${config.identity.showId ? '表示' : '非表示'} / **投稿ログ**：${retentionLabel(config.policy.retentionDays)} / **通報内容**：${retentionLabel(config.policy.reportRetentionDays)}\nタイトル・画像・ルール・保存期間は「詳細設定」で変更できます。`));
+    const features = [config.content.text && '匿名メッセージ', config.content.images && '画像・ファイル', config.content.urls && 'URL取得'].filter(Boolean).join('・');
+    menu.addCollapsibleComponents(collapsible(
+      collapsibleItem(`${uiEmoji.check} 設置内容`, features, true, text(`**有効な機能**：${features}\n${config.content.urls ? `**URL取得先**：${config.content.providers.map(provider => providerNames[provider]).join('・') || '未選択（URL取得は停止）'}\n` : ''}**通常投稿**：${allowsDirectPosts(config) ? '許可' : '削除・DM案内'}\n**NSFW**：${config.content.allowNsfw ? '許可' : '拒否'} / **NSFL**：${config.content.allowNsfl ? '許可' : '拒否'}`)),
+      collapsibleItem(`${uiEmoji.time} 匿名表示と保存`, `${config.identity.showId ? '匿名IDを表示' : '匿名IDは非表示'}・投稿ログ${retentionLabel(config.policy.retentionDays)}`, false, text(`**匿名ID**：${config.identity.showId ? '表示' : '非表示'} / **投稿ログ**：${retentionLabel(config.policy.retentionDays)} / **通報内容**：${retentionLabel(config.policy.reportRetentionDays)}\nタイトル・画像・ルール・保存期間は「詳細設定」で変更できます。`)),
+    ));
     menu.addActionRowComponents(row(button(`cfg:${id}:save`, 'この内容で設置', ButtonStyle.Success), button(`cfg:${id}:advanced`, '詳細設定')));
   }
   menu.addSeparatorComponents(new SeparatorBuilder());
