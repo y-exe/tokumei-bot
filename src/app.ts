@@ -118,9 +118,18 @@ export class App {
     const poll = { question, options, showResults: input.showResults, multiple: input.multiple, endsAt: input.endsAt?.getTime() ?? null, ended: false };
     const channel = await this.pollChannel(guildId, channelId);
     const botPermissions = this.client.user ? channel.permissionsFor?.(this.client.user.id) : null;
-    if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
+    // スレッドではSendMessagesInThreadsがあれば送信できる (フォーラム内の投稿は親でSendMessagesが無効なことが多い)
+    if (botPermissions && !botPermissions.has(PermissionFlagsBits.SendMessages) && !botPermissions.has(PermissionFlagsBits.SendMessagesInThreads)) throw new UserError('このBotにこのチャンネルへの送信権限がありません。サーバー管理者に確認してください。');
     const components = [pollView(poll, { counts: options.map(() => 0), voters: 0, votes: 0 }, id)];
-    const message = send ? await send(components) : await channel.send(payload(components, false));
+    let message: { id: string; delete: () => Promise<unknown> };
+    try {
+      message = send ? await send(components) : await channel.send(payload(components, false));
+    } catch (error) {
+      // 非公開スレッドなどBotが閲覧できない場所では送信だけ失敗する (interactionは権限なく届く) ので分かりやすく伝える
+      if (error instanceof DiscordAPIError && [50001, 50013].includes(Number(error.code)))
+        throw new UserError('このBotにこのチャンネルの閲覧・送信権限がありません。非公開スレッドではBotをスレッドに追加してから実行してください。');
+      throw error;
+    }
     try {
       await this.store.createPoll({
         id, guildId, channelId, messageId: message.id,
@@ -140,6 +149,10 @@ export class App {
       const target = await this.pollChannel(guildId, channelId);
       const userPermissions = target.permissionsFor?.(interaction.user.id);
       if (userPermissions && !userPermissions.has(PermissionFlagsBits.SendMessages)) throw new UserError('このチャンネルにメッセージを送信する権限がありません。');
+      // interactionに付与されるBotの実権限で判定 (非公開スレッドなどBotが閲覧できない場所では作成できない)
+      const appPermissions = interaction.appPermissions;
+      if (appPermissions && (!appPermissions.has(PermissionFlagsBits.ViewChannel) || !(appPermissions.has(PermissionFlagsBits.SendMessages) || appPermissions.has(PermissionFlagsBits.SendMessagesInThreads))))
+        throw new UserError('このBotにこのチャンネルの閲覧・送信権限がありません。非公開スレッドではBotをスレッドに追加してから実行してください。');
       const question = interaction.options.getString('question', true).trim();
       const options = [1, 2, 3, 4, 5]
         .map(n => interaction.options.getString(`option${n}`)?.trim() ?? '')

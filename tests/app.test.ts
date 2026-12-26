@@ -694,6 +694,25 @@ test('/vote は匿名投票を作成し、投票は本人確認と集計更新�
   assert.ok(JSON.stringify(last).includes('投票していませんでした'));
 });
 
+
+test('/vote はBotに閲覧・送信権限のないチャンネル (非公開スレッドなど) では作成を拒否する', async () => {
+  const bot = app();
+  const follows: unknown[] = [];
+  let created = 0;
+  (bot.store as unknown as Record<string, unknown>).createPoll = async () => { created++; };
+  const channel = { id: 'c', type: ChannelType.GuildPublicThread, guild: { id: 'g' }, isThread: () => true, isDMBased: () => false, send: async () => ({ id: 'm-poll', delete: async () => {} }), messages: { edit: async () => {} } };
+  bot.client.channels = { fetch: async () => channel } as never;
+  const options = { getString: (name: string) => name === 'question' ? 'あなたは...？' : name === 'option1' ? '社会人' : name === 'option2' ? '学生' : name === 'duration' ? null : name === 'show' || name === 'multiple' ? 'on' : undefined, getBoolean: () => true };
+  const run = (appPermissions: PermissionsBitField) => bot.vote(interaction({ commandName: 'vote', appPermissions, options, editReply: async () => ({ id: 'm-poll', delete: async () => {} }), followUp: async (p: unknown) => { follows.push(p); } }) as never);
+  await run(new PermissionsBitField([PermissionFlagsBits.SendMessages])); // 閲覧権限なし (非公開スレッドでBot未追加)
+  await run(new PermissionsBitField([PermissionFlagsBits.ViewChannel])); // 送信権限なし
+  assert.equal(created, 0);
+  assert.equal(follows.length, 2);
+  for (const follow of follows) assert.ok(JSON.stringify(follow).includes('閲覧・送信権限がありません'));
+  await run(new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessagesInThreads])); // スレッドなら作成できる
+  assert.equal(created, 1);
+});
+
 test('!vote はテキスト構文を解釈して匿名投票を作成し、コマンドメッセージを削除する', async () => {
   const bot = app();
   const created: unknown[] = []; const replies: unknown[] = [];
